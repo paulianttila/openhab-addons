@@ -14,7 +14,9 @@ package org.openhab.binding.verisure.internal.handler;
 
 import static org.openhab.binding.verisure.internal.VerisureBindingConstants.*;
 
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 
 import org.eclipse.jdt.annotation.NonNullByDefault;
@@ -34,7 +36,7 @@ import org.openhab.core.types.UnDefType;
  * Handler for the Gateway thing type that Verisure provides.
  *
  * @author Jan Gustafsson - Initial contribution
- *
+ * @author Pauli Anttila - Fixed carrier/media channel matching and Thing properties
  */
 @NonNullByDefault
 public class VerisureGatewayThingHandler extends VerisureThingHandler<VerisureGatewayDTO> {
@@ -53,25 +55,35 @@ public class VerisureGatewayThingHandler extends VerisureThingHandler<VerisureGa
     @Override
     public synchronized void update(VerisureGatewayDTO thing) {
         updateGatewayState(thing);
-        updateFirmwareProperties(thing);
+        updateGatewayProperties(thing);
         updateStatus(ThingStatus.ONLINE);
     }
 
-    private void updateFirmwareProperties(VerisureGatewayDTO gatewayJSON) {
+    private void updateGatewayProperties(VerisureGatewayDTO gatewayJSON) {
+        Map<String, String> extra = new HashMap<>();
         String firmwareVersion = gatewayJSON.getFirmwareVersion();
-        if (firmwareVersion != null) {
-            updateProperty(Thing.PROPERTY_FIRMWARE_VERSION, firmwareVersion);
+        if (firmwareVersion != null && !firmwareVersion.isBlank()) {
+            extra.put(Thing.PROPERTY_FIRMWARE_VERSION, firmwareVersion);
         }
         String latestFirmwareVersion = gatewayJSON.getLatestFirmwareVersion();
-        if (latestFirmwareVersion != null) {
-            updateProperty(PROPERTY_LATEST_FIRMWARE_VERSION, latestFirmwareVersion);
+        if (latestFirmwareVersion != null && !latestFirmwareVersion.isBlank()) {
+            extra.put(PROPERTY_LATEST_FIRMWARE_VERSION, latestFirmwareVersion);
         }
+        List<CommunicationState> list = gatewayJSON.getData().getInstallation().getCommunicationState();
+        if (list != null && !list.isEmpty()) {
+            Gui gui = list.get(0).getDevice().getGui();
+            String modelLabel = gui != null ? gui.getLabel() : null;
+            if (modelLabel != null && !modelLabel.isBlank()) {
+                extra.put(Thing.PROPERTY_MODEL_ID, modelLabel);
+            }
+        }
+        updateCommonProperties(gatewayJSON, extra);
     }
 
     private void updateGatewayState(VerisureGatewayDTO gatewayJSON) {
         List<CommunicationState> communicationStateList = gatewayJSON.getData().getInstallation()
                 .getCommunicationState();
-        if (communicationStateList.isEmpty()) {
+        if (communicationStateList == null || communicationStateList.isEmpty()) {
             logger.debug("Empty communication state list.");
             return;
         }

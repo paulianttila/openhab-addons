@@ -25,12 +25,19 @@ This binding supports the following Thing types:
 
 ## Binding Configuration
 
-You will have to configure the bridge with username and password of a pre-defined user on [Verisure page](https://mypages.verisure.com) that has not activated Multi Factor Authentication (MFA/2FA).
+Configure the Verisure Bridge with your Verisure My Pages email address (`username`) and `password`.
+Accounts with **Multi-Factor Authentication (MFA/2FA)** enabled are fully supported.
 
-Verisure allows you to have more than one user so the suggestion is to use a specific user for automation that has MFA/2FA deactivated.
-**NOTE:** To be able to have full control over all SmartLock/alarm functionality, the user also needs to have Administrator rights.
+> **NOTE:** To have full control over all SmartLock and Alarm functionality, the user account needs Administrator rights.
 
-You must also configure pin-code(s) to be able to lock/unlock the SmartLock(s) and arm/unarm the Alarm(s).
+### Multi-Factor Authentication (MFA / 2FA)
+
+When the Verisure Bridge connects to an account with MFA enabled for the first time, the Bridge goes `OFFLINE (CONFIGURATION_PENDING)` and requests a verification code.
+Enter the one-time verification code in the Bridge's advanced `mfaCode` parameter and save (the binding automatically clears `mfaCode` after use).
+
+Once verified, the binding automatically trusts the openHAB instance (`POST /auth/trust`) and persists the trust/refresh cookies in openHAB's internal storage so restarts do not require re-entering a code.
+
+You can optionally configure `pin` on the Bridge to control Alarm and SmartLock channels directly.
 
 ## Discovery
 
@@ -65,8 +72,15 @@ To enable DEBUG logging for the binding, login to Karaf console and enter:
   - The request is sent together with a regular refresh, so the effective interval is never shorter than `refresh`. The new values are available within a minute and show up in the next refresh.
   - It is not known whether the request affects the battery life of the sensors.
 
-- `pin` - The username's pin code to arm/disarm alarm and lock/unlock door. In the case of more than one installation and different pin-codes, use a comma separated string where pin-code matches order of installations. The installation order can be found using DEBUG log settings.
-  - Two installations where the first listed installation uses a 6 digit pin-code and second listed installation uses a 4 digit pin-code: 123456,1234
+- `pin` - The pin code to arm/disarm alarm and lock/unlock smart locks.
+
+- `mfaMethod` - Preferred delivery method when Verisure requests a multi-factor verification code (`auto`, `phone`, or `email`; default `auto`, which tries SMS/phone first and falls back to email).
+
+- `mfaCode` - One-time MFA verification code for completing MFA via Thing configuration (automatically cleared after use).
+
+### Thing Properties
+
+All Verisure Things expose read-only metadata as Thing Properties (such as `vendor`, `deviceLabel`, `installationId`, `installationName`, `location`, `modelId`, `firmwareVersion`, `latestFirmwareVersion`, `accountEmail`, `authState`, `apiServer`, `customerType`, `subsidiary`, `locale`, `pinCodeLength`, and `address`).
 
 If you define the bridge in a things-file the bridge type id is defined as `bridge`, e.g.:
 
@@ -180,7 +194,7 @@ The following channels are supported:
 | Channel Type ID             | Item Type            | Description                                                                  |
 |-----------------------------|----------------------|------------------------------------------------------------------------------|
 | temperature                 | Number:Temperature   | This channel reports the current temperature.                                |
-| humidity                    | Number               | This channel reports the current humidity in percentage.                     |
+| humidity                    | Number:Dimensionless | This channel reports the current humidity in percentage.                     |
 | humidityEnabled             | Switch               | This channel reports if the Climate is device capable of reporting humidity. |
 | timestamp                   | DateTime             | This channel reports the last time this sensor was updated.                  |
 | location                    | String               | This channel reports the location of the device.                             |
@@ -335,7 +349,7 @@ The following channels are supported:
 
 | Channel Type ID  | Item Type | Description                                                                     |
 |------------------|-----------|---------------------------------------------------------------------------------|
-| connected        | String    | This channel reports the broadband connection status (true means connected).    |
+| connected        | Switch    | This channel reports the broadband connection status (ON means connected).      |
 | timestamp        | DateTime  | This channel reports the last time the Broadband connection status was checked. |
 | installationName | String    | This channel reports the installation name.                                     |
 | installationId   | Number    | This channel reports the installation ID.                                       |
