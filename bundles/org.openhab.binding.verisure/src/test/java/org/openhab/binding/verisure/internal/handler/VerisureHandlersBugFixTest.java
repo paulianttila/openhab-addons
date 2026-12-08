@@ -19,6 +19,7 @@ import java.util.List;
 
 import org.eclipse.jdt.annotation.NonNullByDefault;
 import org.junit.jupiter.api.Test;
+import org.openhab.binding.verisure.internal.discovery.VerisureThingDiscoveryService;
 import org.openhab.binding.verisure.internal.dto.VerisureClimatesDTO;
 import org.openhab.binding.verisure.internal.dto.VerisureGatewayDTO;
 import org.openhab.binding.verisure.internal.dto.VerisureGatewayDTO.CommunicationState;
@@ -172,6 +173,14 @@ class VerisureHandlersBugFixTest {
         var address = inst.getAddress();
         assertNotNull(address);
         assertEquals("Main St 1, 11122 Stockholm", address.formatAddress());
+    }
+
+    @Test
+    void buildsHumanReadableDiscoveryLabels() {
+        assertEquals("Verisure SmartLock - Front Door (Home)", VerisureThingDiscoveryService
+                .buildDiscoveryLabel(THING_TYPE_SMARTLOCK, "Front Door", "Home", "lock1234"));
+        assertEquals("Verisure Alarm - Home",
+                VerisureThingDiscoveryService.buildDiscoveryLabel(THING_TYPE_ALARM, null, "Home", "alarm123"));
     }
 
     @Test

@@ -19,6 +19,7 @@ import java.time.DateTimeException;
 import java.time.LocalDate;
 import java.time.ZoneId;
 import java.time.ZonedDateTime;
+import java.util.Collection;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -30,6 +31,7 @@ import java.util.stream.Collectors;
 import org.eclipse.jdt.annotation.NonNullByDefault;
 import org.eclipse.jdt.annotation.Nullable;
 import org.openhab.binding.verisure.internal.VerisureThingConfiguration;
+import org.openhab.binding.verisure.internal.action.VerisureAlarmActions;
 import org.openhab.binding.verisure.internal.api.VerisureApiClient.GraphQLResult;
 import org.openhab.binding.verisure.internal.api.VerisureGraphQL;
 import org.openhab.binding.verisure.internal.api.VerisureGraphQL.GraphQLOperation;
@@ -52,6 +54,7 @@ import org.openhab.core.thing.ChannelUID;
 import org.openhab.core.thing.Thing;
 import org.openhab.core.thing.ThingStatus;
 import org.openhab.core.thing.ThingTypeUID;
+import org.openhab.core.thing.binding.ThingHandlerService;
 import org.openhab.core.types.Command;
 import org.openhab.core.types.RefreshType;
 import org.openhab.core.types.State;
@@ -93,6 +96,11 @@ public class VerisureAlarmThingHandler extends VerisureThingHandler<VerisureAlar
 
     public VerisureAlarmThingHandler(Thing thing) {
         super(thing);
+    }
+
+    @Override
+    public Collection<Class<? extends ThingHandlerService>> getServices() {
+        return Set.of(VerisureAlarmActions.class);
     }
 
     @Override

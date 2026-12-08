@@ -48,7 +48,7 @@ openhab:verisure mfa verisure:bridge:mybridge 123456
 Once verified, the binding automatically trusts the openHAB instance (`POST /auth/trust`) and persists the trust/refresh cookies in openHAB's internal storage so restarts do not require re-entering a code.
 To clear stored cookies and re-authenticate from scratch, click **Reset Auth** on `/verisure` or run `openhab:verisure reset-auth <bridgeUID>`.
 
-You can optionally configure `pin` on the Bridge to control Alarm and SmartLock channels directly.
+You can optionally configure `pin` on the Bridge to control Alarm and SmartLock channels directly, or omit it and supply a PIN per call through Thing Actions.
 
 ## Discovery
 
@@ -83,11 +83,27 @@ To enable DEBUG logging for the binding, login to Karaf console and enter:
   - The request is sent together with a regular refresh, so the effective interval is never shorter than `refresh`. The new values are available within a minute and show up in the next refresh.
   - It is not known whether the request affects the battery life of the sensors.
 
-- `pin` - The pin code to arm/disarm alarm and lock/unlock smart locks.
+- `pin` - The pin code to arm/disarm alarm and lock/unlock smart locks. Optional if provided per call via Thing Actions.
 
 - `mfaMethod` - Preferred delivery method when Verisure requests a multi-factor verification code (`auto`, `phone`, or `email`; default `auto`, which tries SMS/phone first and falls back to email).
 
 - `mfaCode` - One-time MFA verification code for completing MFA via Thing configuration (automatically cleared after use).
+
+### Thing Actions
+
+The following Thing Actions are available in rules (scope `verisure`):
+
+- **Bridge (`verisure:bridge:...`)**:
+  - `refresh()` - Triggers an immediate status refresh of all Verisure devices.
+  - `refreshClimateSensors()` - Asks all climate sensors to report fresh temperature and humidity values.
+  - `requestMfa(method)` - Requests a new MFA code via `"auto"`, `"phone"`, or `"email"`.
+  - `submitMfaCode(code)` - Submits an MFA code and trusts the openHAB instance.
+  - `resetAuthentication()` - Clears stored trust and refresh cookies.
+- **Alarm (`verisure:alarm:...`)**:
+  - `armAway()` / `armAway(pin)` / `armAway(pin, forceArm)` / `armHome()` / `armHome(pin)` / `armHome(pin, forceArm)` / `disarm()` / `disarm(pin)` - Controls the alarm using the Bridge PIN or an optional per-call PIN (and optional `forceArm` boolean to arm even if sensors are open/violated). Returns `{ success, message }`.
+  - `armCheck()` - Runs an arm-state dry run to check whether any sensors currently prevent arming. Returns `"OK"`, a comma-separated list of violations, `"FAILED"`, `"TIMEOUT"`, or `"THROTTLED"`.
+- **SmartLock (`verisure:smartLock:...`)**:
+  - `lock()` / `lock(pin)` / `unlock()` / `unlock(pin)` - Locks or unlocks the door using the Bridge PIN or an optional per-call PIN. Returns `{ success, message }`.
 
 ### Thing Properties
 

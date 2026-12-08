@@ -30,6 +30,7 @@ import org.eclipse.jdt.annotation.Nullable;
 import org.eclipse.jetty.client.HttpClient;
 import org.openhab.binding.verisure.internal.DeviceStatusListener;
 import org.openhab.binding.verisure.internal.VerisureBridgeConfiguration;
+import org.openhab.binding.verisure.internal.action.VerisureBridgeActions;
 import org.openhab.binding.verisure.internal.api.VerisureApiClient;
 import org.openhab.binding.verisure.internal.api.VerisureAuthManager;
 import org.openhab.binding.verisure.internal.api.VerisureAuthManager.AuthState;
@@ -97,7 +98,7 @@ public class VerisureBridgeHandler extends BaseBridgeHandler {
     private int consecutiveCommErrors = 0;
 
     public VerisureBridgeHandler(Bridge bridge, HttpClient httpClient, StorageService storageService,
-            VerisureAuthService authService) {
+            @Nullable VerisureAuthService authService) {
         super(bridge);
         this.httpClient = httpClient;
         this.authStorage = storageService.getStorage(STORAGE_NAME, VerisureBridgeHandler.class.getClassLoader());
@@ -162,12 +163,6 @@ public class VerisureBridgeHandler extends BaseBridgeHandler {
         logger.debug("Initializing Verisure bridge {}", getThing().getUID());
         VerisureBridgeConfiguration config = getConfigAs(VerisureBridgeConfiguration.class);
 
-        // Register with MFA web/console service even if configuration is incomplete so users can see status
-        VerisureAuthService service = authService;
-        if (service != null) {
-            service.registerBridge(this);
-        }
-
         if (config.username.isBlank() || config.password.isBlank()) {
             updateStatus(ThingStatusDetail.CONFIGURATION_ERROR, "Configuration of username and password is mandatory");
             return;
@@ -216,6 +211,11 @@ public class VerisureBridgeHandler extends BaseBridgeHandler {
             }
         }
 
+        VerisureAuthService localAuthService = authService;
+        if (localAuthService != null) {
+            localAuthService.registerBridge(this);
+        }
+
         // Clear one-shot mfaCode from Thing config so it is not persisted on disk
         if (submittedMfaCode != null) {
             clearMfaCodeConfig();
@@ -234,9 +234,9 @@ public class VerisureBridgeHandler extends BaseBridgeHandler {
     @Override
     public void dispose() {
         logger.debug("Disposing Verisure bridge {}", getThing().getUID());
-        VerisureAuthService service = authService;
-        if (service != null) {
-            service.unregisterBridge(this);
+        VerisureAuthService localAuthService = authService;
+        if (localAuthService != null) {
+            localAuthService.unregisterBridge(this);
         }
         synchronized (lifecycleLock) {
             activeGeneration = 0;
@@ -352,7 +352,7 @@ public class VerisureBridgeHandler extends BaseBridgeHandler {
 
     @Override
     public Collection<Class<? extends ThingHandlerService>> getServices() {
-        return Set.of(VerisureThingDiscoveryService.class);
+        return Set.of(VerisureThingDiscoveryService.class, VerisureBridgeActions.class);
     }
 
     public void triggerRefreshNow() {

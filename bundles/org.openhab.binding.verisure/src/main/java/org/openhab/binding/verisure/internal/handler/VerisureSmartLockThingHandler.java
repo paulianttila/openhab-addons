@@ -15,11 +15,13 @@ package org.openhab.binding.verisure.internal.handler;
 import static org.openhab.binding.verisure.internal.VerisureBindingConstants.*;
 
 import java.math.BigDecimal;
+import java.util.Collection;
 import java.util.List;
 import java.util.Set;
 
 import org.eclipse.jdt.annotation.NonNullByDefault;
 import org.eclipse.jdt.annotation.Nullable;
+import org.openhab.binding.verisure.internal.action.VerisureSmartLockActions;
 import org.openhab.binding.verisure.internal.api.VerisureGraphQL;
 import org.openhab.binding.verisure.internal.api.VerisureGraphQL.GraphQLOperation;
 import org.openhab.binding.verisure.internal.dto.VerisureBatteryStatusDTO;
@@ -36,6 +38,7 @@ import org.openhab.core.thing.ChannelUID;
 import org.openhab.core.thing.Thing;
 import org.openhab.core.thing.ThingStatus;
 import org.openhab.core.thing.ThingTypeUID;
+import org.openhab.core.thing.binding.ThingHandlerService;
 import org.openhab.core.types.Command;
 import org.openhab.core.types.RefreshType;
 import org.openhab.core.types.State;
@@ -58,6 +61,11 @@ public class VerisureSmartLockThingHandler extends VerisureThingHandler<Verisure
 
     public VerisureSmartLockThingHandler(Thing thing) {
         super(thing);
+    }
+
+    @Override
+    public Collection<Class<? extends ThingHandlerService>> getServices() {
+        return Set.of(VerisureSmartLockActions.class);
     }
 
     @Override
