@@ -640,6 +640,41 @@
 		</config-description>
 	</thing-type>
 
+	<thing-type id="camera">
+		<supported-bridge-type-refs>
+			<bridge-type-ref id="bridge"/>
+		</supported-bridge-type-refs>
+
+		<label>Verisure Camera</label>
+		<description>A Verisure camera in your system supporting image viewing and on-demand snapshot capture.</description>
+		<semantic-equipment-tag>Camera</semantic-equipment-tag>
+		<channels>
+			<channel id="image" typeId="image"/>
+			<channel id="timestamp" typeId="timestamp"/>
+			<channel id="captureImage" typeId="captureImage"/>
+			<channel id="imageCaptureAllowed" typeId="imageCaptureAllowed"/>
+			<channel id="location" typeId="location"/>
+			<channel id="installationName" typeId="installationName"/>
+			<channel id="installationId" typeId="installationId"/>
+			<channel id="lowBattery" typeId="system.low-battery"/>
+			<channel id="batteryLevel" typeId="system.battery-level"/>
+			<channel id="cameraTriggerChannel" typeId="triggerChannel"/>
+		</channels>
+
+		<properties>
+			<property name="vendor">Verisure</property>
+		</properties>
+
+		<representation-property>deviceId</representation-property>
+
+		<config-description>
+			<parameter name="deviceId" type="text" required="true">
+				<label>Device Id</label>
+				<description>Verisure Id.</description>
+			</parameter>
+		</config-description>
+	</thing-type>
+
 	<channel-type id="triggerChannel">
 		<kind>trigger</kind>
 		<label>Trigger Channel</label>
@@ -665,6 +700,7 @@
 				<option value="INTRUSION">Intrusion alarm</option>
 				<option value="LOCATION_AWAY">Location away</option>
 				<option value="LOCATION_HOME">Location home</option>
+				<option value="NEW_IMAGE">New camera image</option>
 			</options>
 		</event>
 	</channel-type>
@@ -1055,6 +1091,26 @@
 		<label>Verisure GW Model</label>
 		<description>Verisure Gateway model.</description>
 		<state readOnly="true" pattern="%s"/>
+	</channel-type>
+
+	<channel-type id="image">
+		<item-type>Image</item-type>
+		<label>Camera Image</label>
+		<description>Latest image captured by the Verisure camera.</description>
+		<state readOnly="true"/>
+	</channel-type>
+
+	<channel-type id="captureImage">
+		<item-type>Switch</item-type>
+		<label>Capture Image</label>
+		<description>Send ON to request a new snapshot from this Verisure camera. Returns to OFF when capture completes.</description>
+	</channel-type>
+
+	<channel-type id="imageCaptureAllowed">
+		<item-type>Switch</item-type>
+		<label>Image Capture Allowed</label>
+		<description>Reports whether on-demand image capture is currently allowed for this camera.</description>
+		<state readOnly="true"/>
 	</channel-type>
 
 </thing:thing-descriptions>

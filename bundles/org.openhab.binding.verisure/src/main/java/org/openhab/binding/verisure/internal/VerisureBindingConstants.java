@@ -44,6 +44,7 @@ public class VerisureBindingConstants {
     public static final ThingTypeUID THING_TYPE_MICE_DETECTION = new ThingTypeUID(BINDING_ID, "miceDetection");
     public static final ThingTypeUID THING_TYPE_EVENT_LOG = new ThingTypeUID(BINDING_ID, "eventLog");
     public static final ThingTypeUID THING_TYPE_GATEWAY = new ThingTypeUID(BINDING_ID, "gateway");
+    public static final ThingTypeUID THING_TYPE_CAMERA = new ThingTypeUID(BINDING_ID, "camera");
 
     // List of all Channel ids
     public static final String CHANNEL_NUMERIC_STATUS = "numericStatus";
@@ -105,6 +106,10 @@ public class VerisureBindingConstants {
     public static final String CHANNEL_NIGHT_CONTROL_TRIGGER_CHANNEL = "nightControlTriggerChannel";
     public static final String CHANNEL_DOOR_WINDOW_TRIGGER_CHANNEL = "doorWindowTriggerChannel";
     public static final String CHANNEL_GATEWAY_TRIGGER_CHANNEL = "gatewayTriggerChannel";
+    public static final String CHANNEL_CAMERA_TRIGGER_CHANNEL = "cameraTriggerChannel";
+    public static final String CHANNEL_IMAGE = "image";
+    public static final String CHANNEL_CAPTURE_IMAGE = "captureImage";
+    public static final String CHANNEL_IMAGE_CAPTURE_ALLOWED = "imageCaptureAllowed";
     public static final String CHANNEL_BATTERY_STATUS = "lowBattery";
     public static final String CHANNEL_BATTERY_LEVEL = "batteryLevel";
     public static final String CHANNEL_SYSTEM_HEALTH = "systemHealth";

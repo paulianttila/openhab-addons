@@ -23,6 +23,7 @@ import org.eclipse.jetty.http.HttpCookieStore;
 import org.openhab.binding.verisure.internal.handler.VerisureAlarmThingHandler;
 import org.openhab.binding.verisure.internal.handler.VerisureBridgeHandler;
 import org.openhab.binding.verisure.internal.handler.VerisureBroadbandConnectionThingHandler;
+import org.openhab.binding.verisure.internal.handler.VerisureCameraThingHandler;
 import org.openhab.binding.verisure.internal.handler.VerisureClimateDeviceThingHandler;
 import org.openhab.binding.verisure.internal.handler.VerisureDoorWindowThingHandler;
 import org.openhab.binding.verisure.internal.handler.VerisureEventLogThingHandler;
@@ -72,6 +73,7 @@ public class VerisureHandlerFactory extends BaseThingHandlerFactory {
         SUPPORTED_THING_TYPES.addAll(VerisureMiceDetectionThingHandler.SUPPORTED_THING_TYPES);
         SUPPORTED_THING_TYPES.addAll(VerisureEventLogThingHandler.SUPPORTED_THING_TYPES);
         SUPPORTED_THING_TYPES.addAll(VerisureGatewayThingHandler.SUPPORTED_THING_TYPES);
+        SUPPORTED_THING_TYPES.addAll(VerisureCameraThingHandler.SUPPORTED_THING_TYPES);
     }
 
     private final Logger logger = LoggerFactory.getLogger(VerisureHandlerFactory.class);
@@ -152,6 +154,9 @@ public class VerisureHandlerFactory extends BaseThingHandlerFactory {
         } else if (VerisureGatewayThingHandler.SUPPORTED_THING_TYPES.contains(thing.getThingTypeUID())) {
             logger.debug("Create VerisureGatewayThingHandler {}", thing.getThingTypeUID());
             thingHandler = new VerisureGatewayThingHandler(thing);
+        } else if (VerisureCameraThingHandler.SUPPORTED_THING_TYPES.contains(thing.getThingTypeUID())) {
+            logger.debug("Create VerisureCameraThingHandler {}", thing.getThingTypeUID());
+            thingHandler = new VerisureCameraThingHandler(thing);
         } else {
             logger.debug("Not possible to create thing handler for thing {}", thing);
             thingHandler = null;

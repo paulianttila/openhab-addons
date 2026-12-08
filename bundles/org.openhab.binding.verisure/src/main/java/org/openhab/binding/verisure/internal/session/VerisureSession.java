@@ -31,6 +31,7 @@ import org.openhab.binding.verisure.internal.DeviceStatusListener;
 import org.openhab.binding.verisure.internal.VerisureThingConfiguration;
 import org.openhab.binding.verisure.internal.api.VerisureApiClient;
 import org.openhab.binding.verisure.internal.api.VerisureApiClient.GraphQLResult;
+import org.openhab.binding.verisure.internal.api.VerisureApiClient.ImagePayload;
 import org.openhab.binding.verisure.internal.api.VerisureAuthManager;
 import org.openhab.binding.verisure.internal.api.VerisureGraphQL;
 import org.openhab.binding.verisure.internal.api.VerisureGraphQL.GraphQLOperation;
@@ -44,6 +45,7 @@ import org.openhab.binding.verisure.internal.dto.VerisureBaseThingDTO.Gui;
 import org.openhab.binding.verisure.internal.dto.VerisureBatteryStatusDTO;
 import org.openhab.binding.verisure.internal.dto.VerisureBatteryStatusDTO.Battery;
 import org.openhab.binding.verisure.internal.dto.VerisureBroadbandConnectionsDTO;
+import org.openhab.binding.verisure.internal.dto.VerisureCamerasDTO;
 import org.openhab.binding.verisure.internal.dto.VerisureClimatesDTO;
 import org.openhab.binding.verisure.internal.dto.VerisureDoorWindowsDTO;
 import org.openhab.binding.verisure.internal.dto.VerisureEventLogDTO;
@@ -65,6 +67,8 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import com.google.gson.Gson;
+import com.google.gson.JsonArray;
+import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonSyntaxException;
 
@@ -256,6 +260,29 @@ public class VerisureSession {
         }
     }
 
+    /**
+     * Downloads a camera image with automatic single-retry on HTTP 401 for Verisure-hosted URLs.
+     */
+    public @Nullable ImagePayload downloadImage(String imageUrl) {
+        try {
+            authManager.ensureAuthenticated();
+            try {
+                return apiClient.downloadImage(imageUrl);
+            } catch (VerisureAuthException e) {
+                logger.debug("Camera image download got auth error, refreshing session and retrying once");
+                authManager.handleUnauthorized();
+                return apiClient.downloadImage(imageUrl);
+            }
+        } catch (VerisureAuthException | VerisureRateLimitException e) {
+            logger.debug("Camera image download failed: {}", e.getMessage());
+            notifyErrorListener(e);
+            return null;
+        } catch (VerisureApiException e) {
+            logger.debug("Camera image download failed: {}", e.getMessage());
+            return null;
+        }
+    }
+
     private void notifyErrorListener(VerisureApiException e) {
         Consumer<VerisureApiException> listener = this.errorListener;
         if (listener != null) {
@@ -396,6 +423,8 @@ public class VerisureSession {
         batch.add(VerisureGraphQL.vacationMode(giid));
         batch.add(VerisureGraphQL.communicationState(giid));
         batch.add(VerisureGraphQL.mice(giid));
+        batch.add(VerisureGraphQL.cameras(giid));
+        batch.add(VerisureGraphQL.camerasLastImage(giid));
 
         List<GraphQLResult> results = executeBatchWithRetry(batch);
         Map<String, GraphQLResult> byOp = new LinkedHashMap<>();
@@ -436,6 +465,8 @@ public class VerisureSession {
         processUserPresence(byOp.get(VerisureGraphQL.OP_USER_TRACKINGS), installation);
         processEventLog(byOp.get(VerisureGraphQL.OP_EVENT_LOG), installation);
         processGateway(byOp.get(VerisureGraphQL.OP_COMMUNICATION_STATE), installation, firmwareInfo);
+        processCameras(byOp.get(VerisureGraphQL.OP_CAMERA), byOp.get(VerisureGraphQL.OP_CAMERAS_LAST_IMAGE),
+                installation, batteryStatus);
 
         long elapsedMs = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - startNanos);
         logger.debug(
@@ -789,6 +820,134 @@ public class VerisureSession {
                 notifyListenersIfChanged(fallback, installation, rawLabel, rawLabel);
             }
         }
+    }
+
+    private void processCameras(@Nullable GraphQLResult camerasResult, @Nullable GraphQLResult latestImageResult,
+            VerisureInstallation installation, Map<String, Battery> batteryStatus) {
+        if (camerasResult == null || camerasResult.data() == null) {
+            return;
+        }
+        if (camerasResult.hasError()) {
+            logger.debug("GraphQL operation {} returned error ({}): {}", camerasResult.operationName(),
+                    camerasResult.errorCode(), camerasResult.errorMessage());
+        }
+        JsonObject data = camerasResult.data();
+        if (data == null || !(data.get("installation") instanceof JsonObject instObj)
+                || !(instObj.get("cameras") instanceof JsonArray camerasArray)) {
+            return;
+        }
+
+        // Index latestImage entries from cameraContentProvider by normalized deviceLabel
+        Map<String, JsonObject> latestByLabel = new HashMap<>();
+        if (latestImageResult != null && latestImageResult.data() != null) {
+            JsonObject imgData = latestImageResult.data();
+            if (imgData != null && imgData.get("installation") instanceof JsonObject imgInst
+                    && imgInst.get("cameraContentProvider") instanceof JsonObject ccp) {
+                JsonElement latestElem = ccp.get("latestImage");
+                if (latestElem instanceof JsonObject singleImg) {
+                    String lbl = getJsonString(singleImg, "deviceLabel");
+                    if (lbl != null && !lbl.isBlank()) {
+                        latestByLabel.put(VerisureThingConfiguration.normalizeDeviceId(lbl), singleImg);
+                    }
+                } else if (latestElem instanceof JsonArray imgArray) {
+                    for (JsonElement elem : imgArray) {
+                        if (elem instanceof JsonObject imgObj) {
+                            String lbl = getJsonString(imgObj, "deviceLabel");
+                            if (lbl != null && !lbl.isBlank()) {
+                                latestByLabel.put(VerisureThingConfiguration.normalizeDeviceId(lbl), imgObj);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        for (JsonElement elem : camerasArray) {
+            if (!(elem instanceof JsonObject camObj)) {
+                continue;
+            }
+            if (!(camObj.get("device") instanceof JsonObject deviceObj)) {
+                continue;
+            }
+            String rawLabel = getJsonString(deviceObj, "deviceLabel");
+            if (rawLabel == null || rawLabel.isBlank()) {
+                continue;
+            }
+            String normalized = VerisureThingConfiguration.normalizeDeviceId(rawLabel);
+
+            VerisureCamerasDTO dto = new VerisureCamerasDTO();
+            dto.setLocation(getJsonString(deviceObj, "area"));
+            dto.setVisibleOnCard(getJsonBoolean(camObj, "visibleOnCard", false));
+            dto.setInitiallyConfigured(getJsonBoolean(camObj, "initiallyConfigured", false));
+            dto.setImageCaptureAllowed(getJsonBoolean(camObj, "imageCaptureAllowed", true));
+            dto.setImageCaptureAllowedByArmstate(getJsonBoolean(camObj, "imageCaptureAllowedByArmstate", true));
+
+            // Fallback image info from Camera.latestCameraSeries.image
+            if (camObj.get("latestCameraSeries") instanceof JsonObject series
+                    && series.get("image") instanceof JsonElement imgElem) {
+                JsonObject imgObj = null;
+                if (imgElem instanceof JsonObject single) {
+                    imgObj = single;
+                } else if (imgElem instanceof JsonArray arr && !arr.isEmpty()
+                        && arr.get(0) instanceof JsonObject first) {
+                    imgObj = first;
+                }
+                if (imgObj != null) {
+                    dto.setMediaId(getJsonString(imgObj, "imageId"));
+                    dto.setContentUrl(getJsonString(imgObj, "url"));
+                    dto.setCaptureTime(getJsonString(imgObj, "captureTime"));
+                }
+            }
+
+            // Prefer richer cameraContentProvider.latestImage metadata when available
+            JsonObject latestImg = latestByLabel.get(normalized);
+            if (latestImg != null) {
+                String mediaId = getJsonString(latestImg, "mediaId");
+                String contentUrl = getJsonString(latestImg, "contentUrl");
+                if (mediaId != null && !mediaId.isBlank()) {
+                    dto.setMediaId(mediaId);
+                }
+                if (contentUrl != null && !contentUrl.isBlank()) {
+                    dto.setContentUrl(contentUrl);
+                }
+                dto.setThumbnailUrl(getJsonString(latestImg, "thumbnailUrl"));
+                dto.setContentType(getJsonString(latestImg, "contentType"));
+                String ts = getJsonString(latestImg, "timestamp");
+                if (ts != null && !ts.isBlank()) {
+                    dto.setCaptureTime(ts);
+                }
+                dto.setImageWidth(getJsonInteger(latestImg, "width"));
+                dto.setImageHeight(getJsonInteger(latestImg, "height"));
+            }
+
+            Battery battery = batteryStatus.get(normalized);
+            if (battery != null) {
+                dto.setBattery(battery);
+            }
+            notifyListenersIfChanged(dto, installation, rawLabel, rawLabel);
+        }
+    }
+
+    private static @Nullable String getJsonString(JsonObject obj, String key) {
+        JsonElement elem = obj.get(key);
+        return elem != null && elem.isJsonPrimitive() ? elem.getAsString() : null;
+    }
+
+    private static boolean getJsonBoolean(JsonObject obj, String key, boolean defaultValue) {
+        JsonElement elem = obj.get(key);
+        return elem != null && elem.isJsonPrimitive() ? elem.getAsBoolean() : defaultValue;
+    }
+
+    private static @Nullable Integer getJsonInteger(JsonObject obj, String key) {
+        JsonElement elem = obj.get(key);
+        if (elem != null && elem.isJsonPrimitive()) {
+            try {
+                return elem.getAsInt();
+            } catch (NumberFormatException ignored) {
+                return null;
+            }
+        }
+        return null;
     }
 
     private void notifyListenersIfChanged(VerisureBaseThingDTO thing, VerisureInstallation installation,

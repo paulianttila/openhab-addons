@@ -56,6 +56,10 @@ public final class VerisureGraphQL {
     public static final String OP_ARM_STATE_DRY_RUN_STATUS = "ArmStateDryRunStatus";
     public static final String OP_UPDATE_THRESHOLDS = "updateThresholdsSettings";
     public static final String OP_REFRESH_CLIMATE = "RefreshClimateSensorValues";
+    public static final String OP_CAMERA = "Camera";
+    public static final String OP_CAMERAS_LAST_IMAGE = "CamerasLastImage";
+    public static final String OP_CAMERA_CAPTURE_REQUEST = "cccp";
+    public static final String OP_CAMERA_CAPTURE_STATUS = "queryCaptureImageRequestStatus";
 
     public static final List<String> DEFAULT_EVENT_CATEGORIES = List.of("INTRUSION", "FIRE", "SOS", "WATER", "ANIMAL",
             "TECHNICAL", "WARNING", "ARM", "DISARM", "LOCK", "UNLOCK", "PICTURE", "CLIMATE", "CAMERA_SETTINGS",
@@ -663,6 +667,95 @@ public final class VerisureGraphQL {
                 }
                 """;
         return new GraphQLOperation(OP_REFRESH_CLIMATE, giidVars(giid), query);
+    }
+
+    public static GraphQLOperation cameras(String giid) {
+        JsonObject vars = giidVars(giid);
+        vars.addProperty("all", true);
+        String query = """
+                query Camera($giid: String!, $all: Boolean!) {
+                  installation(giid: $giid) {
+                    cameras(allCameras: $all) {
+                      visibleOnCard
+                      initiallyConfigured
+                      imageCaptureAllowed
+                      imageCaptureAllowedByArmstate
+                      device {
+                        deviceLabel
+                        area
+                        __typename
+                      }
+                      latestCameraSeries {
+                        image {
+                          imageId
+                          imageStatus
+                          captureTime
+                          url
+                        }
+                      }
+                    }
+                  }
+                }
+                """;
+        return new GraphQLOperation(OP_CAMERA, vars, query);
+    }
+
+    public static GraphQLOperation camerasLastImage(String giid) {
+        String query = """
+                query CamerasLastImage($giid: String!) {
+                  installation(giid: $giid) {
+                    cameraContentProvider {
+                      latestImage {
+                        deviceLabel
+                        mediaId
+                        contentType
+                        contentUrl
+                        timestamp
+                        duration
+                        thumbnailUrl
+                        bitRate
+                        width
+                        height
+                        codec
+                      }
+                    }
+                  }
+                }
+                """;
+        return new GraphQLOperation(OP_CAMERAS_LAST_IMAGE, giidVars(giid), query);
+    }
+
+    public static GraphQLOperation cameraCaptureRequest(String giid, String deviceLabel, String resolution) {
+        JsonObject vars = giidVars(giid);
+        vars.addProperty("deviceLabel", deviceLabel);
+        vars.addProperty("resolution", resolution);
+        vars.addProperty("deviceIdentifier", "openHAB");
+        String query = """
+                mutation cccp($giid: String!, $deviceLabel: String!, $resolution: String!, $deviceIdentifier: String) {
+                  ContentProviderCaptureImageRequest(giid: $giid, deviceLabel: $deviceLabel, resolution: $resolution, deviceIdentifier: $deviceIdentifier) {
+                    requestId
+                  }
+                }
+                """;
+        return new GraphQLOperation(OP_CAMERA_CAPTURE_REQUEST, vars, query);
+    }
+
+    public static GraphQLOperation cameraCaptureStatus(String giid, String deviceLabel, long requestId) {
+        JsonObject vars = giidVars(giid);
+        vars.addProperty("deviceLabel", deviceLabel);
+        vars.addProperty("requestId", requestId);
+        String query = """
+                query queryCaptureImageRequestStatus($giid: String!, $deviceLabel: String!, $requestId: BigInt!) {
+                  installation(giid: $giid) {
+                    cameraContentProvider {
+                      captureImageRequestStatus(deviceLabel: $deviceLabel, requestId: $requestId) {
+                        mediaRequestStatus
+                      }
+                    }
+                  }
+                }
+                """;
+        return new GraphQLOperation(OP_CAMERA_CAPTURE_STATUS, vars, query);
     }
 
     private static JsonObject giidVars(String giid) {

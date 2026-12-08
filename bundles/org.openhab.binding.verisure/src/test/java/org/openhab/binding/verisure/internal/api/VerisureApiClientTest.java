@@ -28,7 +28,9 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.openhab.binding.verisure.internal.api.VerisureApiClient.GraphQLResult;
+import org.openhab.binding.verisure.internal.api.VerisureApiClient.ImagePayload;
 import org.openhab.binding.verisure.internal.api.VerisureCookieStoreTest.InMemoryStorage;
+import org.openhab.binding.verisure.internal.api.exception.VerisureAuthException;
 import org.openhab.binding.verisure.internal.api.exception.VerisureRateLimitException;
 
 import com.sun.net.httpserver.HttpServer;
@@ -196,6 +198,84 @@ class VerisureApiClientTest {
         String redacted = VerisureApiClient.redactSensitiveJson("<html>not json secret=1234</html>");
         assertFalse(redacted.contains("1234"));
         assertTrue(redacted.startsWith("[non-JSON payload,"));
+    }
+
+    @Test
+    void isVerisureImageUrlOnlyMatchesHttpsVerisureHosts() {
+        assertTrue(VerisureApiClient.isVerisureImageUrl("https://m-api02.verisure.com/media/123.jpg"));
+        assertTrue(VerisureApiClient.isVerisureImageUrl("https://verisure.com/media/123.jpg"));
+        assertFalse(VerisureApiClient.isVerisureImageUrl("http://m-api02.verisure.com/media/123.jpg"));
+        assertFalse(VerisureApiClient.isVerisureImageUrl("https://verisure.com.evil.example/media/123.jpg"));
+        assertFalse(VerisureApiClient
+                .isVerisureImageUrl("https://verisure-z1-prod.s3.amazonaws.com/image.jpeg?Signature=x"));
+    }
+
+    @Test
+    void downloadImageSendsCookiesToLoopbackMockAndRejectsUnauthorized() throws Exception {
+        byte[] fakeJpeg = new byte[] { (byte) 0xFF, (byte) 0xD8, (byte) 0xFF, (byte) 0xD9 };
+        AtomicReference<String> receivedCookie = new AtomicReference<>("");
+        server1.createContext("/media/cam1.jpg", exchange -> {
+            String cookie = exchange.getRequestHeaders().getFirst("Cookie");
+            receivedCookie.set(cookie != null ? cookie : "");
+            if (cookie == null || !cookie.contains("vs-access=valid-token")) {
+                exchange.sendResponseHeaders(401, -1);
+                return;
+            }
+            exchange.getResponseHeaders().add("Content-Type", "image/jpeg");
+            exchange.sendResponseHeaders(200, fakeJpeg.length);
+            try (OutputStream os = exchange.getResponseBody()) {
+                os.write(fakeJpeg);
+            }
+        });
+        server1.start();
+        String url1 = "http://127.0.0.1:" + server1.getAddress().getPort();
+
+        VerisureCookieStore cookieStore = new VerisureCookieStore(new InMemoryStorage(), "verisure:bridge:1",
+                "user@example.com");
+        VerisureApiClient client = new VerisureApiClient(httpClient, cookieStore, List.of(url1));
+
+        assertThrows(VerisureAuthException.class, () -> client.downloadImage(url1 + "/media/cam1.jpg"));
+
+        cookieStore.setCookie(VerisureCookieStore.COOKIE_VS_ACCESS, "valid-token");
+        ImagePayload payload = client.downloadImage(url1 + "/media/cam1.jpg");
+        assertEquals("image/jpeg", payload.contentType());
+        assertEquals(fakeJpeg.length, payload.data().length);
+        assertTrue(receivedCookie.get().contains("vs-access=valid-token"));
+    }
+
+    @Test
+    void downloadImageDoesNotSendCookiesToNonLoopbackProductionClient() throws Exception {
+        byte[] fakeJpeg = new byte[] { (byte) 0xFF, (byte) 0xD8, (byte) 0xFF, (byte) 0xD9 };
+        AtomicReference<String> receivedCookie = new AtomicReference<>("");
+        server1.createContext("/s3/image.jpg", exchange -> {
+            String cookie = exchange.getRequestHeaders().getFirst("Cookie");
+            receivedCookie.set(cookie != null ? cookie : "");
+            exchange.getResponseHeaders().add("Content-Type", "image/jpeg");
+            exchange.sendResponseHeaders(200, fakeJpeg.length);
+            try (OutputStream os = exchange.getResponseBody()) {
+                os.write(fakeJpeg);
+            }
+        });
+        server1.start();
+        String s3LikeUrl = "http://127.0.0.1:" + server1.getAddress().getPort() + "/s3/image.jpg";
+
+        VerisureCookieStore cookieStore = new VerisureCookieStore(new InMemoryStorage(), "verisure:bridge:1",
+                "user@example.com");
+        cookieStore.setCookie(VerisureCookieStore.COOKIE_VS_ACCESS, "secret-token");
+        VerisureApiClient prodClient = new VerisureApiClient(httpClient, cookieStore,
+                List.of("https://automation01.verisure.com"));
+
+        ImagePayload payload = prodClient.downloadImage(s3LikeUrl);
+        assertEquals("image/jpeg", payload.contentType());
+        assertEquals("", receivedCookie.get());
+    }
+
+    @Test
+    void stripQueryStringMasksPreSignedUrlParameters() {
+        assertEquals("https://s3.amazonaws.com/bucket/img.jpg?***", VerisureApiClient
+                .stripQueryString("https://s3.amazonaws.com/bucket/img.jpg?X-Amz-Signature=secret123"));
+        assertEquals("https://m-api02.verisure.com/media/1.png",
+                VerisureApiClient.stripQueryString("https://m-api02.verisure.com/media/1.png"));
     }
 
     @Test

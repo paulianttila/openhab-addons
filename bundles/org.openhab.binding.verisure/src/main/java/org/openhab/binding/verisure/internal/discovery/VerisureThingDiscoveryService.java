@@ -61,7 +61,8 @@ public class VerisureThingDiscoveryService extends AbstractThingHandlerDiscovery
             Map.entry(THING_TYPE_USERPRESENCE, "Verisure User Presence"),
             Map.entry(THING_TYPE_BROADBAND_CONNECTION, "Verisure Broadband Connection"),
             Map.entry(THING_TYPE_MICE_DETECTION, "Verisure Mice Detector"),
-            Map.entry(THING_TYPE_EVENT_LOG, "Verisure Event Log"), Map.entry(THING_TYPE_GATEWAY, "Verisure Gateway"));
+            Map.entry(THING_TYPE_EVENT_LOG, "Verisure Event Log"), Map.entry(THING_TYPE_GATEWAY, "Verisure Gateway"),
+            Map.entry(THING_TYPE_CAMERA, "Verisure Camera"));
 
     private final Logger logger = LoggerFactory.getLogger(VerisureThingDiscoveryService.class);
     private final Consumer<VerisureThingDTO> pushDiscoveryListener = this::publishThing;

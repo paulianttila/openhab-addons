@@ -14,6 +14,7 @@ package org.openhab.binding.verisure.internal.api;
 
 import static org.openhab.binding.verisure.internal.VerisureBindingConstants.*;
 
+import java.io.EOFException;
 import java.net.URI;
 import java.net.URISyntaxException;
 import java.nio.charset.StandardCharsets;
@@ -23,6 +24,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
@@ -30,11 +32,13 @@ import java.util.concurrent.atomic.AtomicInteger;
 
 import org.eclipse.jdt.annotation.NonNullByDefault;
 import org.eclipse.jdt.annotation.Nullable;
+import org.eclipse.jetty.client.BufferingResponseListener;
 import org.eclipse.jetty.client.BytesRequestContent;
 import org.eclipse.jetty.client.ContentResponse;
 import org.eclipse.jetty.client.HttpClient;
 import org.eclipse.jetty.client.HttpResponseException;
 import org.eclipse.jetty.client.Request;
+import org.eclipse.jetty.client.Result;
 import org.eclipse.jetty.http.HttpHeader;
 import org.eclipse.jetty.http.HttpMethod;
 import org.eclipse.jetty.http.HttpStatus;
@@ -63,6 +67,8 @@ import com.google.gson.JsonSyntaxException;
 public class VerisureApiClient {
 
     private static final int REQUEST_TIMEOUT_MS = 15_000;
+    private static final int MAX_IMAGE_BYTES = 10 * 1024 * 1024;
+    private static final int MAX_IMAGE_REDIRECTS = 3;
     private static final long DEFAULT_RATE_LIMIT_SECONDS = 60L;
     private static final String ERROR_CODE_SYS_MAINTENANCE = "SYS_00004";
     private static final Set<String> RATE_LIMIT_ERROR_CODES = Set.of("AUT_00021", "ACC_00002");
@@ -112,6 +118,12 @@ public class VerisureApiClient {
         public boolean hasError() {
             return errorCode != null || errorMessage != null;
         }
+    }
+
+    /**
+     * Downloaded camera image bytes and MIME content type.
+     */
+    public record ImagePayload(byte[] data, String contentType) {
     }
 
     /**
@@ -382,6 +394,181 @@ public class VerisureApiClient {
         } catch (JsonSyntaxException e) {
             throw new VerisureApiException("Malformed JSON in MyPages GraphQL response", e);
         }
+    }
+
+    /**
+     * Downloads a camera image from {@code imageUrl}.
+     * <p>
+     * Session cookies are sent <strong>only</strong> to {@code https} URLs hosted on {@code verisure.com} or its
+     * subdomains (e.g. {@code m-api02.verisure.com}), or loopback when loopback test servers are configured.
+     * Pre-signed third-party URLs (e.g. S3) are always fetched without cookies, and redirects are followed manually so
+     * cookies can never leak across hosts.
+     */
+    public ImagePayload downloadImage(String imageUrl) throws VerisureApiException {
+        String currentUrl = imageUrl;
+        boolean retriedEof = false;
+        for (int redirect = 0; redirect <= MAX_IMAGE_REDIRECTS; redirect++) {
+            boolean sendCookies = shouldSendCookiesForImageUrl(currentUrl);
+            List<String> cookieNames = sendCookies ? cookieStore.getCookieNames(null) : List.of();
+            String safeUrl = stripQueryString(currentUrl);
+            logger.debug("Downloading camera image {} (sendCookies={}, cookies={})", safeUrl, sendCookies, cookieNames);
+            long startNanos = System.nanoTime();
+            try {
+                Request request = httpClient.newRequest(currentUrl).method(HttpMethod.GET)
+                        .timeout(REQUEST_TIMEOUT_MS, TimeUnit.MILLISECONDS).followRedirects(false);
+                request.headers(h -> {
+                    h.put(HttpHeader.ACCEPT, "image/*,*/*;q=0.8");
+                    if (sendCookies) {
+                        String cookieHeader = cookieStore.buildCookieHeader(null);
+                        if (cookieHeader != null) {
+                            h.put(HttpHeader.COOKIE, cookieHeader);
+                        }
+                    }
+                });
+
+                record BufferedImageResult(int status, @Nullable String location, @Nullable String contentType,
+                        byte[] bytes) {
+                }
+                CompletableFuture<BufferedImageResult> future = new CompletableFuture<>();
+                request.send(new BufferingResponseListener(MAX_IMAGE_BYTES) {
+                    @Override
+                    public void onComplete(@Nullable Result result) {
+                        if (result == null) {
+                            future.completeExceptionally(
+                                    new VerisureApiException("Camera image request returned null"));
+                            return;
+                        }
+                        if (result.isFailed()) {
+                            Throwable failure = result.getFailure();
+                            future.completeExceptionally(failure != null ? failure
+                                    : new VerisureApiException("Camera image request failed"));
+                            return;
+                        }
+                        var resp = result.getResponse();
+                        future.complete(
+                                new BufferedImageResult(resp.getStatus(), resp.getHeaders().get(HttpHeader.LOCATION),
+                                        resp.getHeaders().get(HttpHeader.CONTENT_TYPE), getContent()));
+                    }
+                });
+
+                BufferedImageResult response = future.get(REQUEST_TIMEOUT_MS + 2000L, TimeUnit.MILLISECONDS);
+                int status = response.status();
+                long elapsedMs = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - startNanos);
+                logger.debug("Camera image {} -> HTTP {} ({} ms, {} bytes)", safeUrl, status, elapsedMs,
+                        response.bytes().length);
+
+                if (status >= 300 && status < 400) {
+                    String location = response.location();
+                    if (location == null || location.isBlank()) {
+                        throw new VerisureApiException("Camera image redirect missing Location header", status, null);
+                    }
+                    currentUrl = URI.create(currentUrl).resolve(location.trim()).toString();
+                    continue;
+                }
+                if (status == HttpStatus.UNAUTHORIZED_401 || status == HttpStatus.FORBIDDEN_403) {
+                    if (sendCookies) {
+                        throw new VerisureAuthException("Camera image download unauthorized (HTTP " + status + ")",
+                                status, null);
+                    }
+                    throw new VerisureApiException("Camera image download rejected (HTTP " + status + ")", status,
+                            null);
+                }
+                if (status < 200 || status >= 300) {
+                    throw new VerisureApiException("Camera image download failed with HTTP " + status, status, null);
+                }
+                byte[] bytes = response.bytes();
+                if (bytes.length == 0) {
+                    throw new VerisureApiException("Camera image download returned empty body", status, null);
+                }
+                String contentType = resolveImageContentType(response.contentType());
+                return new ImagePayload(bytes, contentType);
+            } catch (ExecutionException e) {
+                if (e.getCause() instanceof EOFException && !retriedEof) {
+                    retriedEof = true;
+                    redirect--;
+                    logger.debug("Camera image download hit closed pooled connection; retrying once");
+                    continue;
+                }
+                if (e.getCause() instanceof HttpResponseException hre) {
+                    int status = hre.getResponse().getStatus();
+                    if (sendCookies && (status == HttpStatus.UNAUTHORIZED_401 || status == HttpStatus.FORBIDDEN_403)) {
+                        throw new VerisureAuthException("Camera image download unauthorized (HTTP " + status + ")",
+                                status, null);
+                    }
+                }
+                throw new VerisureApiException("Camera image download failed: " + e.getMessage(), e);
+            } catch (TimeoutException e) {
+                throw new VerisureApiException("Camera image download timed out: " + e.getMessage(), e);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                throw new VerisureApiException("Camera image download interrupted", e);
+            } catch (IllegalArgumentException e) {
+                throw new VerisureApiException("Invalid camera image URL: " + e.getMessage(), e);
+            }
+        }
+        throw new VerisureApiException("Too many redirects while downloading camera image");
+    }
+
+    private boolean shouldSendCookiesForImageUrl(String url) {
+        if (isVerisureImageUrl(url)) {
+            return true;
+        }
+        return hasLoopbackServer() && isLoopbackUrl(url);
+    }
+
+    private boolean hasLoopbackServer() {
+        for (String server : servers) {
+            if (isLoopbackUrl(server)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    static boolean isVerisureImageUrl(String url) {
+        try {
+            URI uri = new URI(url);
+            String scheme = uri.getScheme();
+            String host = uri.getHost();
+            if (scheme == null || !"https".equalsIgnoreCase(scheme) || host == null) {
+                return false;
+            }
+            String lowerHost = host.toLowerCase(Locale.ROOT);
+            return "verisure.com".equals(lowerHost) || lowerHost.endsWith(".verisure.com");
+        } catch (URISyntaxException e) {
+            return false;
+        }
+    }
+
+    private static boolean isLoopbackUrl(String url) {
+        try {
+            URI uri = new URI(url);
+            String scheme = uri.getScheme();
+            String host = uri.getHost();
+            return scheme != null && ("http".equalsIgnoreCase(scheme) || "https".equalsIgnoreCase(scheme))
+                    && host != null && LOOPBACK_HOSTS.contains(host.toLowerCase(Locale.ROOT));
+        } catch (URISyntaxException e) {
+            return false;
+        }
+    }
+
+    static String stripQueryString(String url) {
+        int queryIdx = url.indexOf('?');
+        int fragIdx = url.indexOf('#');
+        int cut = queryIdx >= 0 && fragIdx >= 0 ? Math.min(queryIdx, fragIdx) : Math.max(queryIdx, fragIdx);
+        return cut >= 0 ? url.substring(0, cut) + "?***" : url;
+    }
+
+    private static String resolveImageContentType(@Nullable String headerValue) {
+        if (headerValue != null && !headerValue.isBlank()) {
+            int semicolon = headerValue.indexOf(';');
+            String mime = (semicolon >= 0 ? headerValue.substring(0, semicolon) : headerValue).trim()
+                    .toLowerCase(Locale.ROOT);
+            if (mime.startsWith("image/")) {
+                return mime;
+            }
+        }
+        return "image/jpeg";
     }
 
     private List<GraphQLResult> parseBatchGraphQLResponse(List<GraphQLOperation> operations, String body)

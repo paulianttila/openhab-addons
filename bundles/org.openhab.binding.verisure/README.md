@@ -22,6 +22,7 @@ This binding supports the following Thing types:
 - Mice Detection Status (incl. climate)
 - Event Log
 - Gateway
+- Camera
 
 ## Binding Configuration
 
@@ -104,6 +105,8 @@ The following Thing Actions are available in rules (scope `verisure`):
   - `armCheck()` - Runs an arm-state dry run to check whether any sensors currently prevent arming. Returns `"OK"`, a comma-separated list of violations, `"FAILED"`, `"TIMEOUT"`, or `"THROTTLED"`.
 - **SmartLock (`verisure:smartLock:...`)**:
   - `lock()` / `lock(pin)` / `unlock()` / `unlock(pin)` - Locks or unlocks the door using the Bridge PIN or an optional per-call PIN. Returns `{ success, message }`.
+- **Camera (`verisure:camera:...`)**:
+  - `captureImage()` - Requests a new snapshot from the camera and updates the `image` channel when ready. Returns `{ success, message }`.
 
 ### Thing Properties
 
@@ -458,6 +461,30 @@ The following channels are supported:
 
 The gateway thing has the properties `firmwareVersion` (the firmware the gateway runs) and `latestFirmwareVersion` (the latest firmware available from Verisure).
 
+### Verisure Camera
+
+#### Configuration Options
+
+- `deviceId` - Device Id
+  - Camera Id. Example 4C5D6E7F (Note: Verisure ID, found in the Verisure App or My Pages or on the camera itself)
+
+#### Channels
+
+The following channels are supported:
+
+| Channel Type ID      | Item Type | Description                                                                                 |
+|----------------------|-----------|---------------------------------------------------------------------------------------------|
+| image                | Image     | Latest image captured by the camera (downloaded only when a new image becomes available).   |
+| timestamp            | DateTime  | Capture timestamp of the latest camera image.                                               |
+| captureImage         | Switch    | Send `ON` to request a new snapshot from the camera; resets to `OFF` when capture finishes. |
+| imageCaptureAllowed  | Switch    | Reports whether on-demand image capture is currently allowed for this camera.               |
+| location             | String    | This channel reports the location of the camera.                                            |
+| installationName     | String    | This channel reports the installation name.                                                 |
+| installationId       | Number    | This channel reports the installation ID.                                                   |
+| lowBattery           | Switch    | This channel reports if the battery level is low.                                           |
+| batteryLevel         | Number    | This channel reports the estimated battery level in percent.                                |
+| cameraTriggerChannel | trigger   | Trigger channel that emits `NEW_IMAGE` when a new image is downloaded.                      |
+
 ## Trigger Events
 
 To be able to get trigger events you need an active Event Log thing, you can either get it via auto-detection or create your own in a things-file.
@@ -483,6 +510,7 @@ The following trigger events are defined per Thing type:
 | BATTERY_RESTORED  | All           | Battery level restored.                            |
 | SABOTAGE_ALARM    | All           | Sabotage alarm detected.                           |
 | SABOTAGE_RESTORED | All           | Sabotage alarm restored.                           |
+| NEW_IMAGE         | Camera        | New camera image has been downloaded.              |
 
 ## Example
 
