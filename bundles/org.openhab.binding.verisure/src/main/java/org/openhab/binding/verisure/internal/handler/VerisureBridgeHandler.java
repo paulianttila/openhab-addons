@@ -41,6 +41,7 @@ import org.openhab.binding.verisure.internal.api.exception.VerisureRateLimitExce
 import org.openhab.binding.verisure.internal.discovery.VerisureThingDiscoveryService;
 import org.openhab.binding.verisure.internal.dto.VerisureThingDTO;
 import org.openhab.binding.verisure.internal.session.VerisureSession;
+import org.openhab.binding.verisure.internal.web.VerisureAuthService;
 import org.openhab.core.config.core.Configuration;
 import org.openhab.core.storage.Storage;
 import org.openhab.core.storage.StorageService;
@@ -81,6 +82,7 @@ public class VerisureBridgeHandler extends BaseBridgeHandler {
     private final AtomicLong nextGeneration = new AtomicLong(0);
     private final HttpClient httpClient;
     private final Storage<String> authStorage;
+    private final @Nullable VerisureAuthService authService;
 
     private volatile long activeGeneration = 0;
     private volatile String configuredUsername = "";
@@ -94,20 +96,23 @@ public class VerisureBridgeHandler extends BaseBridgeHandler {
     private @Nullable Consumer<VerisureThingDTO> discoveryListener;
     private int consecutiveCommErrors = 0;
 
-    public VerisureBridgeHandler(Bridge bridge, HttpClient httpClient, StorageService storageService) {
+    public VerisureBridgeHandler(Bridge bridge, HttpClient httpClient, StorageService storageService,
+            VerisureAuthService authService) {
         super(bridge);
         this.httpClient = httpClient;
         this.authStorage = storageService.getStorage(STORAGE_NAME, VerisureBridgeHandler.class.getClassLoader());
+        this.authService = authService;
     }
 
     /**
      * Package-private constructor for unit testing with an injected {@link VerisureSession}.
      */
     VerisureBridgeHandler(Bridge bridge, HttpClient httpClient, Storage<String> authStorage,
-            @Nullable VerisureSession injectedSession) {
+            @Nullable VerisureAuthService authService, @Nullable VerisureSession injectedSession) {
         super(bridge);
         this.httpClient = httpClient;
         this.authStorage = authStorage;
+        this.authService = authService;
         this.session = injectedSession;
     }
 
@@ -156,6 +161,12 @@ public class VerisureBridgeHandler extends BaseBridgeHandler {
     public void initialize() {
         logger.debug("Initializing Verisure bridge {}", getThing().getUID());
         VerisureBridgeConfiguration config = getConfigAs(VerisureBridgeConfiguration.class);
+
+        // Register with MFA web/console service even if configuration is incomplete so users can see status
+        VerisureAuthService service = authService;
+        if (service != null) {
+            service.registerBridge(this);
+        }
 
         if (config.username.isBlank() || config.password.isBlank()) {
             updateStatus(ThingStatusDetail.CONFIGURATION_ERROR, "Configuration of username and password is mandatory");
@@ -223,6 +234,10 @@ public class VerisureBridgeHandler extends BaseBridgeHandler {
     @Override
     public void dispose() {
         logger.debug("Disposing Verisure bridge {}", getThing().getUID());
+        VerisureAuthService service = authService;
+        if (service != null) {
+            service.unregisterBridge(this);
+        }
         synchronized (lifecycleLock) {
             activeGeneration = 0;
             cancelScheduledJobsLocked();

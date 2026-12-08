@@ -54,7 +54,7 @@ class VerisureBridgeHandlerTest {
                 .withConfiguration(new Configuration(Map.of("username", "", "password", "", "refresh", 600))).build();
 
         Storage<String> storage = mock(Storage.class);
-        VerisureBridgeHandler handler = new VerisureBridgeHandler(bridge, mock(HttpClient.class), storage, null);
+        VerisureBridgeHandler handler = new VerisureBridgeHandler(bridge, mock(HttpClient.class), storage, null, null);
         ThingHandlerCallback callback = mock(ThingHandlerCallback.class);
         handler.setCallback(callback);
 
@@ -86,7 +86,8 @@ class VerisureBridgeHandlerTest {
         doThrow(new VerisureMfaRequiredException("MFA required", false)).when(session).initialize();
 
         Storage<String> storage = mock(Storage.class);
-        VerisureBridgeHandler handler = new VerisureBridgeHandler(bridge, mock(HttpClient.class), storage, session);
+        VerisureBridgeHandler handler = new VerisureBridgeHandler(bridge, mock(HttpClient.class), storage, null,
+                session);
         ThingHandlerCallback callback = mock(ThingHandlerCallback.class);
         handler.setCallback(callback);
 
@@ -117,7 +118,8 @@ class VerisureBridgeHandlerTest {
         when(apiClient.getActiveServer()).thenReturn("https://automation01.verisure.com");
 
         Storage<String> storage = mock(Storage.class);
-        VerisureBridgeHandler handler = new VerisureBridgeHandler(bridge, mock(HttpClient.class), storage, session);
+        VerisureBridgeHandler handler = new VerisureBridgeHandler(bridge, mock(HttpClient.class), storage, null,
+                session);
         ThingHandlerCallback callback = mock(ThingHandlerCallback.class);
         handler.setCallback(callback);
 

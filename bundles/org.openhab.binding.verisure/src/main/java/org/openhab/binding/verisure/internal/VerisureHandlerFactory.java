@@ -31,6 +31,7 @@ import org.openhab.binding.verisure.internal.handler.VerisureMiceDetectionThingH
 import org.openhab.binding.verisure.internal.handler.VerisureSmartLockThingHandler;
 import org.openhab.binding.verisure.internal.handler.VerisureSmartPlugThingHandler;
 import org.openhab.binding.verisure.internal.handler.VerisureUserPresenceThingHandler;
+import org.openhab.binding.verisure.internal.web.VerisureAuthService;
 import org.openhab.core.io.net.http.HttpClientFactory;
 import org.openhab.core.storage.StorageService;
 import org.openhab.core.thing.Bridge;
@@ -76,14 +77,16 @@ public class VerisureHandlerFactory extends BaseThingHandlerFactory {
     private final Logger logger = LoggerFactory.getLogger(VerisureHandlerFactory.class);
     private final HttpClient httpClient;
     private final StorageService storageService;
+    private final VerisureAuthService authService;
 
     // Verisure's WAF and JWT session cookies exceed Jetty's default 4 kB request buffer
     private static final int REQUEST_BUFFER_SIZE = 16 * 1024;
 
     @Activate
     public VerisureHandlerFactory(@Reference HttpClientFactory httpClientFactory,
-            @Reference StorageService storageService) {
+            @Reference StorageService storageService, @Reference VerisureAuthService authService) {
         this.storageService = storageService;
+        this.authService = authService;
         this.httpClient = httpClientFactory.createHttpClient(VerisureBindingConstants.BINDING_ID);
         this.httpClient.setRequestBufferSize(REQUEST_BUFFER_SIZE);
         this.httpClient.setHttpCookieStore(new HttpCookieStore.Empty());
@@ -118,7 +121,7 @@ public class VerisureHandlerFactory extends BaseThingHandlerFactory {
         final ThingHandler thingHandler;
         if (VerisureBridgeHandler.SUPPORTED_THING_TYPES.contains(thing.getThingTypeUID())) {
             logger.debug("Create VerisureBridgeHandler");
-            thingHandler = new VerisureBridgeHandler((Bridge) thing, httpClient, storageService);
+            thingHandler = new VerisureBridgeHandler((Bridge) thing, httpClient, storageService, authService);
         } else if (VerisureAlarmThingHandler.SUPPORTED_THING_TYPES.contains(thing.getThingTypeUID())) {
             logger.debug("Create VerisureAlarmThingHandler {}", thing.getThingTypeUID());
             thingHandler = new VerisureAlarmThingHandler(thing);

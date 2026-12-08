@@ -33,9 +33,20 @@ Accounts with **Multi-Factor Authentication (MFA/2FA)** enabled are fully suppor
 ### Multi-Factor Authentication (MFA / 2FA)
 
 When the Verisure Bridge connects to an account with MFA enabled for the first time, the Bridge goes `OFFLINE (CONFIGURATION_PENDING)` and requests a verification code.
-Enter the one-time verification code in the Bridge's advanced `mfaCode` parameter and save (the binding automatically clears `mfaCode` after use).
+You can complete MFA using any of the following three methods:
+
+1. **Built-in Web UI (Recommended):** Open `http://<openhab-host>:8080/verisure` in your browser, select your bridge, optionally request a new SMS or email code, and submit the verification code.
+1. **Bridge Configuration:** Enter the one-time verification code in the Bridge's advanced `mfaCode` parameter and save (the binding automatically clears `mfaCode` after use).
+1. **Karaf Console:** Run:
+
+```text
+openhab:verisure status
+openhab:verisure request-mfa verisure:bridge:mybridge phone
+openhab:verisure mfa verisure:bridge:mybridge 123456
+```
 
 Once verified, the binding automatically trusts the openHAB instance (`POST /auth/trust`) and persists the trust/refresh cookies in openHAB's internal storage so restarts do not require re-entering a code.
+To clear stored cookies and re-authenticate from scratch, click **Reset Auth** on `/verisure` or run `openhab:verisure reset-auth <bridgeUID>`.
 
 You can optionally configure `pin` on the Bridge to control Alarm and SmartLock channels directly.
 
