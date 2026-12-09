@@ -1,0 +1,154 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<thing:thing-descriptions bindingId="swegoncasa"
+	xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+	xmlns:thing="https://openhab.org/schemas/thing-description/v1.0.0"
+	xsi:schemaLocation="https://openhab.org/schemas/thing-description/v1.0.0 https://openhab.org/schemas/thing-description-1.0.0.xsd">
+
+	<thing-type id="udp">
+		<label>Swegon Casa Ventilation Unit (UDP)</label>
+		<description>Swegon Casa ventilation unit connected via an RS-485-to-Ethernet UDP gateway.</description>
+		<semantic-equipment-tag>SmartVent</semantic-equipment-tag>
+
+		<channel-groups>
+			<channel-group id="control" typeId="control"/>
+			<channel-group id="temperature" typeId="temperature"/>
+			<channel-group id="ventilation" typeId="ventilation"/>
+			<channel-group id="status" typeId="status"/>
+			<channel-group id="alarm" typeId="alarm"/>
+			<channel-group id="settings" typeId="settings"/>
+			<channel-group id="diagnostic" typeId="diagnostic"/>
+		</channel-groups>
+
+		<properties>
+			<property name="modelId"/>
+			<property name="rcVersion"/>
+			<property name="fstVersion"/>
+		</properties>
+
+		<config-description>
+			<parameter name="port" type="integer" min="1" max="65535" required="true">
+				<label>UDP Listen Port</label>
+				<description>Local UDP port to listen for RS-485 frames from the converter.</description>
+				<default>9999</default>
+			</parameter>
+			<parameter name="sendHost" type="text" required="false">
+				<label>UDP Target Host</label>
+				<context>network-address</context>
+				<description>Target IP or hostname for outgoing UDP frames. Leave empty to use the source IP of the last received
+					packet.</description>
+				<advanced>true</advanced>
+			</parameter>
+			<parameter name="sendPort" type="integer" min="0" max="65535" required="false">
+				<label>UDP Target Port</label>
+				<description>Target UDP port for outgoing frames. Set to 0 to use the source port of the last received packet.</description>
+				<default>0</default>
+				<advanced>true</advanced>
+			</parameter>
+			<parameter name="enableControl" type="boolean" required="false">
+				<label>Enable Bus Control</label>
+				<description>Enable RS-485 bus registration (0xAA/0xA0) and write commands (operating mode, fan speed, boost,
+					fireplace, clock sync).</description>
+				<default>false</default>
+			</parameter>
+			<parameter name="enablePolling" type="boolean" required="false">
+				<label>Enable Active Polling (0x10/0x11)</label>
+				<description>Enable active polling for 0.1 °C temperatures and 24V/5V supply voltages on idle 0xA0 tokens when no
+					Modbus gateway is present. Requires Enable Bus Control.</description>
+				<default>false</default>
+				<advanced>true</advanced>
+			</parameter>
+			<parameter name="pollInterval" type="integer" min="1" unit="s" required="false">
+				<label>Active Poll Interval</label>
+				<description>Minimum interval in seconds between active 0x10/0x11 poll cycles.</description>
+				<default>10</default>
+				<advanced>true</advanced>
+			</parameter>
+			<parameter name="throttleTime" type="integer" min="0" unit="s" required="false">
+				<label>Message Throttle Time</label>
+				<description>Minimum interval in seconds between decoding identical message types (0 disables throttling).</description>
+				<default>5</default>
+				<advanced>true</advanced>
+			</parameter>
+			<parameter name="refreshInterval" type="integer" min="0" unit="s" required="false">
+				<label>Cache Refresh Interval</label>
+				<description>Interval in seconds after which unchanged channel values are re-published (0 publishes only on change).</description>
+				<default>300</default>
+				<advanced>true</advanced>
+			</parameter>
+			<parameter name="offlineTimeout" type="integer" min="10" unit="s" required="false">
+				<label>Offline Timeout</label>
+				<description>Time in seconds without valid frames before marking the Thing OFFLINE.</description>
+				<default>60</default>
+				<advanced>true</advanced>
+			</parameter>
+		</config-description>
+	</thing-type>
+
+	<thing-type id="serial">
+		<label>Swegon Casa Ventilation Unit (Serial)</label>
+		<description>Swegon Casa ventilation unit connected directly via an RS-485 serial interface (38400 8N1).</description>
+		<semantic-equipment-tag>SmartVent</semantic-equipment-tag>
+
+		<channel-groups>
+			<channel-group id="control" typeId="control"/>
+			<channel-group id="temperature" typeId="temperature"/>
+			<channel-group id="ventilation" typeId="ventilation"/>
+			<channel-group id="status" typeId="status"/>
+			<channel-group id="alarm" typeId="alarm"/>
+			<channel-group id="settings" typeId="settings"/>
+			<channel-group id="diagnostic" typeId="diagnostic"/>
+		</channel-groups>
+
+		<properties>
+			<property name="modelId"/>
+			<property name="rcVersion"/>
+			<property name="fstVersion"/>
+		</properties>
+
+		<config-description>
+			<parameter name="serialPort" type="text" required="true">
+				<label>Serial Port</label>
+				<context>serial-port</context>
+				<description>RS-485 serial port connected to the Swegon Casa bus (38400 baud, 8N1).</description>
+			</parameter>
+			<parameter name="enableControl" type="boolean" required="false">
+				<label>Enable Bus Control</label>
+				<description>Enable RS-485 bus registration (0xAA/0xA0) and write commands (operating mode, fan speed, boost,
+					fireplace, clock sync).</description>
+				<default>false</default>
+			</parameter>
+			<parameter name="enablePolling" type="boolean" required="false">
+				<label>Enable Active Polling (0x10/0x11)</label>
+				<description>Enable active polling for 0.1 °C temperatures and 24V/5V supply voltages on idle 0xA0 tokens when no
+					Modbus gateway is present. Requires Enable Bus Control.</description>
+				<default>false</default>
+				<advanced>true</advanced>
+			</parameter>
+			<parameter name="pollInterval" type="integer" min="1" unit="s" required="false">
+				<label>Active Poll Interval</label>
+				<description>Minimum interval in seconds between active 0x10/0x11 poll cycles.</description>
+				<default>10</default>
+				<advanced>true</advanced>
+			</parameter>
+			<parameter name="throttleTime" type="integer" min="0" unit="s" required="false">
+				<label>Message Throttle Time</label>
+				<description>Minimum interval in seconds between decoding identical message types (0 disables throttling).</description>
+				<default>5</default>
+				<advanced>true</advanced>
+			</parameter>
+			<parameter name="refreshInterval" type="integer" min="0" unit="s" required="false">
+				<label>Cache Refresh Interval</label>
+				<description>Interval in seconds after which unchanged channel values are re-published (0 publishes only on change).</description>
+				<default>300</default>
+				<advanced>true</advanced>
+			</parameter>
+			<parameter name="offlineTimeout" type="integer" min="10" unit="s" required="false">
+				<label>Offline Timeout</label>
+				<description>Time in seconds without valid frames before marking the Thing OFFLINE.</description>
+				<default>60</default>
+				<advanced>true</advanced>
+			</parameter>
+		</config-description>
+	</thing-type>
+
+</thing:thing-descriptions>

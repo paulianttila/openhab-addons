@@ -1,0 +1,586 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<thing:thing-descriptions bindingId="swegoncasa"
+	xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+	xmlns:thing="https://openhab.org/schemas/thing-description/v1.0.0"
+	xsi:schemaLocation="https://openhab.org/schemas/thing-description/v1.0.0 https://openhab.org/schemas/thing-description-1.0.0.xsd">
+
+	<!-- Channel Groups -->
+
+	<channel-group-type id="control">
+		<label>Control</label>
+		<description>Operating mode, fan speed, boost, and fireplace controls.</description>
+		<channels>
+			<channel id="operating-mode" typeId="operating-mode"/>
+			<channel id="fan-speed" typeId="fan-speed"/>
+			<channel id="boost-timer" typeId="boost-timer"/>
+			<channel id="boost-active" typeId="boost-active"/>
+			<channel id="boost-time-remaining" typeId="boost-time-remaining"/>
+			<channel id="fireplace-function" typeId="fireplace-function"/>
+			<channel id="unit-status" typeId="unit-status"/>
+			<channel id="unit-state" typeId="unit-state"/>
+			<channel id="display-mode" typeId="display-mode"/>
+		</channels>
+	</channel-group-type>
+
+	<channel-group-type id="temperature">
+		<label>Temperatures</label>
+		<description>Live ventilation unit temperature sensors.</description>
+		<channels>
+			<channel id="outdoor" typeId="temperature-sensor">
+				<label>Outdoor Temperature (T1)</label>
+				<description>Outdoor intake air temperature.</description>
+			</channel>
+			<channel id="supply" typeId="temperature-sensor">
+				<label>Supply Temperature (T2)</label>
+				<description>Supply air temperature after heat exchanger.</description>
+			</channel>
+			<channel id="extract" typeId="temperature-sensor">
+				<label>Extract Temperature (T3)</label>
+				<description>Extract air temperature from building.</description>
+			</channel>
+			<channel id="supply-heated" typeId="temperature-sensor">
+				<label>Supply Heated Temperature (T4)</label>
+				<description>Supply air temperature after reheater.</description>
+			</channel>
+			<channel id="exhaust" typeId="temperature-sensor">
+				<label>Exhaust Temperature (T8)</label>
+				<description>Exhaust air temperature leaving the unit.</description>
+			</channel>
+			<channel id="t5" typeId="temperature-sensor-advanced">
+				<label>Temperature T5</label>
+				<description>Internal temperature sensor T5.</description>
+			</channel>
+			<channel id="t6" typeId="temperature-sensor-advanced">
+				<label>Temperature T6</label>
+				<description>Internal temperature sensor T6.</description>
+			</channel>
+			<channel id="t7" typeId="temperature-sensor-advanced">
+				<label>Temperature T7</label>
+				<description>Internal temperature sensor T7.</description>
+			</channel>
+			<channel id="outdoor-precise" typeId="temperature-precise">
+				<label>Outdoor Temperature Precise (T1)</label>
+				<description>High-resolution (0.1 °C) outdoor temperature from 0x10 poll response.</description>
+			</channel>
+			<channel id="supply-precise" typeId="temperature-precise">
+				<label>Supply Temperature Precise (T2)</label>
+				<description>High-resolution (0.1 °C) supply temperature from 0x10 poll response.</description>
+			</channel>
+			<channel id="extract-precise" typeId="temperature-precise">
+				<label>Extract Temperature Precise (T3)</label>
+				<description>High-resolution (0.1 °C) extract temperature from 0x10 poll response.</description>
+			</channel>
+			<channel id="supply-heated-precise" typeId="temperature-precise">
+				<label>Supply Heated Temperature Precise (T4)</label>
+				<description>High-resolution (0.1 °C) supply heated temperature from 0x10 poll response.</description>
+			</channel>
+			<channel id="t5-precise" typeId="temperature-precise">
+				<label>Temperature T5 Precise</label>
+				<description>High-resolution (0.1 °C) T5 temperature from 0x10 poll response.</description>
+			</channel>
+			<channel id="t6-precise" typeId="temperature-precise">
+				<label>Temperature T6 Precise</label>
+				<description>High-resolution (0.1 °C) T6 temperature from 0x10 poll response.</description>
+			</channel>
+			<channel id="t7-precise" typeId="temperature-precise">
+				<label>Temperature T7 Precise</label>
+				<description>High-resolution (0.1 °C) T7 temperature from 0x10 poll response.</description>
+			</channel>
+			<channel id="exhaust-precise" typeId="temperature-precise">
+				<label>Exhaust Temperature Precise (T8)</label>
+				<description>High-resolution (0.1 °C) exhaust temperature from 0x10 poll response.</description>
+			</channel>
+		</channels>
+	</channel-group-type>
+
+	<channel-group-type id="ventilation">
+		<label>Ventilation</label>
+		<description>Fan RPMs, heat recovery efficiency, humidity, and CO2.</description>
+		<channels>
+			<channel id="supply-fan-speed" typeId="fan-rpm">
+				<label>Supply Fan Speed</label>
+				<description>Supply fan speed in RPM.</description>
+			</channel>
+			<channel id="extract-fan-speed" typeId="fan-rpm">
+				<label>Extract Fan Speed</label>
+				<description>Extract fan speed in RPM.</description>
+			</channel>
+			<channel id="efficiency" typeId="efficiency">
+				<label>Heat Recovery Efficiency</label>
+				<description>Unit-reported heat exchanger efficiency.</description>
+			</channel>
+			<channel id="calc-supply-efficiency" typeId="efficiency-advanced">
+				<label>Calculated Supply Efficiency</label>
+				<description>Supply-side heat recovery efficiency calculated from T1, T2, and T3.</description>
+			</channel>
+			<channel id="calc-extract-efficiency" typeId="efficiency-advanced">
+				<label>Calculated Extract Efficiency</label>
+				<description>Extract-side heat recovery efficiency calculated from T1, T3, and T8.</description>
+			</channel>
+			<channel id="humidity" typeId="humidity"/>
+			<channel id="co2" typeId="co2"/>
+			<channel id="supply-fan-virtual-speed" typeId="virtual-fan-speed">
+				<label>Supply Fan Virtual Speed</label>
+				<description>Virtual speed step of the supply fan.</description>
+			</channel>
+			<channel id="extract-fan-virtual-speed" typeId="virtual-fan-speed">
+				<label>Extract Fan Virtual Speed</label>
+				<description>Virtual speed step of the extract fan.</description>
+			</channel>
+		</channels>
+	</channel-group-type>
+
+	<channel-group-type id="status">
+		<label>Status</label>
+		<description>Active unit operating and protection states.</description>
+		<channels>
+			<channel id="heating" typeId="status-flag">
+				<label>Heating Active</label>
+			</channel>
+			<channel id="cooling" typeId="status-flag">
+				<label>Cooling Active</label>
+			</channel>
+			<channel id="bypass" typeId="status-flag">
+				<label>Bypass Active</label>
+			</channel>
+			<channel id="preheating" typeId="status-flag">
+				<label>Preheating Active</label>
+			</channel>
+			<channel id="reheating" typeId="status-flag">
+				<label>Reheating Active</label>
+			</channel>
+			<channel id="defrosting" typeId="status-flag">
+				<label>Defrosting Active</label>
+			</channel>
+			<channel id="freeze-protection" typeId="status-flag-advanced">
+				<label>Freeze Protection</label>
+			</channel>
+			<channel id="chilling" typeId="status-flag-advanced">
+				<label>Chilling Active</label>
+			</channel>
+			<channel id="preheater-overheat" typeId="status-flag-advanced">
+				<label>Preheater Overheat</label>
+			</channel>
+			<channel id="underpressure-compensation" typeId="status-flag-advanced">
+				<label>Underpressure Compensation</label>
+			</channel>
+			<channel id="external-boost" typeId="status-flag-advanced">
+				<label>External Boost</label>
+			</channel>
+			<channel id="humidity-boost" typeId="status-flag-advanced">
+				<label>Humidity Boost</label>
+			</channel>
+			<channel id="co2-boost" typeId="status-flag-advanced">
+				<label>CO2 Boost</label>
+			</channel>
+			<channel id="defrost-starter-mode" typeId="status-flag-advanced">
+				<label>Defrost Starter Mode</label>
+			</channel>
+			<channel id="tf-stop" typeId="status-flag-advanced">
+				<label>TF Stop</label>
+			</channel>
+			<channel id="external-boost-function" typeId="status-flag-advanced">
+				<label>External Boost Function</label>
+			</channel>
+			<channel id="external-fireplace-function" typeId="status-flag-advanced">
+				<label>External Fireplace Function</label>
+			</channel>
+			<channel id="filter-guard" typeId="status-flag-advanced">
+				<label>Filter Guard Status</label>
+			</channel>
+			<channel id="ir-freeze-protection" typeId="status-flag-advanced">
+				<label>IR Freeze Protection</label>
+			</channel>
+			<channel id="emergency-stop" typeId="status-flag-advanced">
+				<label>Emergency Stop</label>
+			</channel>
+		</channels>
+	</channel-group-type>
+
+	<channel-group-type id="alarm">
+		<label>Alarms</label>
+		<description>Unit fault, alarm, and service reminder flags.</description>
+		<channels>
+			<channel id="reheating-freezing" typeId="alarm-flag">
+				<label>Reheating Freezing Alarm</label>
+			</channel>
+			<channel id="reheating-overheat" typeId="alarm-flag">
+				<label>Reheating Overheat Alarm</label>
+			</channel>
+			<channel id="ir-sensor-failure" typeId="alarm-flag">
+				<label>IR Sensor Failure</label>
+			</channel>
+			<channel id="supply-fan-failure" typeId="alarm-flag">
+				<label>Supply Fan Failure</label>
+			</channel>
+			<channel id="extract-fan-failure" typeId="alarm-flag">
+				<label>Extract Fan Failure</label>
+			</channel>
+			<channel id="temperature-deviation-failure" typeId="alarm-flag">
+				<label>Temperature Deviation Failure</label>
+			</channel>
+			<channel id="efficiency-alarm" typeId="alarm-flag">
+				<label>Efficiency Alarm</label>
+			</channel>
+			<channel id="filter-guard-alarm" typeId="alarm-flag">
+				<label>Filter Guard Alarm</label>
+			</channel>
+			<channel id="service-reminder" typeId="alarm-flag">
+				<label>Service Reminder</label>
+			</channel>
+			<channel id="temperature-failure" typeId="alarm-flag">
+				<label>Temperature Failure</label>
+			</channel>
+		</channels>
+	</channel-group-type>
+
+	<channel-group-type id="settings">
+		<label>Settings</label>
+		<description>Read-only unit configuration parameters broadcast on the RS-485 bus.</description>
+		<channels>
+			<channel id="reheating-setpoint" typeId="temperature-precise">
+				<label>Reheating Setpoint</label>
+			</channel>
+			<channel id="reheating-enabled" typeId="status-flag-advanced">
+				<label>Reheating Enabled</label>
+			</channel>
+			<channel id="preheating-setpoint" typeId="temperature-sensor-advanced">
+				<label>Preheating Trigger Temperature</label>
+			</channel>
+			<channel id="summer-cooling-setpoint" typeId="temperature-sensor-advanced">
+				<label>Summer Cooling Setpoint</label>
+			</channel>
+			<channel id="summer-cooling-outdoor-limit" typeId="temperature-sensor-advanced">
+				<label>Summer Cooling Outdoor Limit</label>
+			</channel>
+			<channel id="summer-cooling-indoor-limit" typeId="temperature-sensor-advanced">
+				<label>Summer Cooling Indoor Limit</label>
+			</channel>
+			<channel id="supply-temp-min" typeId="temperature-sensor-advanced">
+				<label>Supply Temperature Minimum</label>
+			</channel>
+			<channel id="supply-temp-max" typeId="temperature-sensor-advanced">
+				<label>Supply Temperature Maximum</label>
+			</channel>
+			<channel id="room-temp-min" typeId="temperature-sensor-advanced">
+				<label>Room Temperature Minimum</label>
+			</channel>
+			<channel id="room-temp-max" typeId="temperature-sensor-advanced">
+				<label>Room Temperature Maximum</label>
+			</channel>
+			<channel id="afterheating-setpoint-supply" typeId="temperature-sensor-advanced">
+				<label>Afterheating Setpoint (Supply Regulated)</label>
+			</channel>
+			<channel id="afterheating-setpoint-room" typeId="temperature-sensor-advanced">
+				<label>Afterheating Setpoint (Room Regulated)</label>
+			</channel>
+			<channel id="away-fan-speed" typeId="virtual-fan-speed">
+				<label>Away Profile Fan Speed</label>
+			</channel>
+			<channel id="home-fan-speed" typeId="virtual-fan-speed">
+				<label>Home Profile Fan Speed</label>
+			</channel>
+			<channel id="boost-fan-speed" typeId="virtual-fan-speed">
+				<label>Boost Profile Fan Speed</label>
+			</channel>
+			<channel id="supply-fan-speed-steps" typeId="text-advanced">
+				<label>Supply Fan Speed Curve (%)</label>
+			</channel>
+			<channel id="extract-fan-speed-steps" typeId="text-advanced">
+				<label>Extract Fan Speed Curve (%)</label>
+			</channel>
+			<channel id="boost-enabled" typeId="status-flag-advanced">
+				<label>Boost Enabled</label>
+			</channel>
+			<channel id="clock-enabled" typeId="status-flag-advanced">
+				<label>Clock Enabled</label>
+			</channel>
+			<channel id="weekly-clock-enabled" typeId="status-flag-advanced">
+				<label>Weekly Clock Enabled</label>
+			</channel>
+			<channel id="service-reminder-enabled" typeId="status-flag-advanced">
+				<label>Service Reminder Enabled</label>
+			</channel>
+			<channel id="service-reminder-interval" typeId="service-interval"/>
+			<channel id="unit-weekday" typeId="unit-weekday"/>
+			<channel id="unit-time" typeId="text-advanced">
+				<label>Unit Clock Time</label>
+			</channel>
+		</channels>
+	</channel-group-type>
+
+	<channel-group-type id="diagnostic">
+		<label>Diagnostics</label>
+		<description>Diagnostic voltages, DCC temperature, and sensor fault mask.</description>
+		<channels>
+			<channel id="supply-24v" typeId="voltage-advanced">
+				<label>24V Supply Voltage</label>
+			</channel>
+			<channel id="supply-5v" typeId="voltage-advanced">
+				<label>5V Supply Voltage</label>
+			</channel>
+			<channel id="dcc-temp" typeId="temperature-sensor-advanced">
+				<label>DCC Temperature</label>
+			</channel>
+			<channel id="sensor-fault-mask" typeId="number-advanced">
+				<label>Sensor Fault Mask</label>
+			</channel>
+		</channels>
+	</channel-group-type>
+
+	<!-- Channel Types -->
+
+	<channel-type id="operating-mode">
+		<item-type>String</item-type>
+		<label>Operating Mode</label>
+		<description>Current ventilation operating mode (AWAY, HOME, or BOOST).</description>
+		<tags>
+			<point>Control</point>
+			<property>Mode</property>
+		</tags>
+		<state>
+			<options>
+				<option value="AWAY">Away</option>
+				<option value="HOME">Home</option>
+				<option value="BOOST">Boost</option>
+			</options>
+		</state>
+	</channel-type>
+
+	<channel-type id="fan-speed">
+		<item-type>Number</item-type>
+		<label>Fan Speed</label>
+		<description>Manual fan speed step (1 to 5).</description>
+		<tags>
+			<point>Setpoint</point>
+			<property>Speed</property>
+		</tags>
+		<state min="1" max="5" step="1" pattern="%d"/>
+	</channel-type>
+
+	<channel-type id="boost-timer">
+		<item-type unitHint="min">Number:Time</item-type>
+		<label>Boost Timer</label>
+		<description>Timed boost duration in minutes (0 cancels boost, 1 to 240 activates timed boost).</description>
+		<tags>
+			<point>Setpoint</point>
+			<property>Duration</property>
+		</tags>
+		<state min="0" max="240" step="1" pattern="%d %unit%"/>
+	</channel-type>
+
+	<channel-type id="boost-active">
+		<item-type>Switch</item-type>
+		<label>Timed Boost Active</label>
+		<description>Indicates whether timed boost is currently active.</description>
+		<tags>
+			<point>Status</point>
+		</tags>
+		<state readOnly="true"/>
+	</channel-type>
+
+	<channel-type id="boost-time-remaining">
+		<item-type unitHint="min">Number:Time</item-type>
+		<label>Boost Time Remaining</label>
+		<description>Remaining time in minutes for the active timed boost.</description>
+		<tags>
+			<point>Measurement</point>
+			<property>Duration</property>
+		</tags>
+		<state readOnly="true" pattern="%d %unit%"/>
+	</channel-type>
+
+	<channel-type id="fireplace-function">
+		<item-type>Switch</item-type>
+		<label>Fireplace Function</label>
+		<description>Activates or deactivates the fireplace overpressure function.</description>
+		<tags>
+			<point>Switch</point>
+		</tags>
+	</channel-type>
+
+	<channel-type id="unit-status" advanced="true">
+		<item-type>String</item-type>
+		<label>Unit Status</label>
+		<description>Live unit operating status reported in 0x73 frames.</description>
+		<state readOnly="true"/>
+	</channel-type>
+
+	<channel-type id="unit-state" advanced="true">
+		<item-type>Number</item-type>
+		<label>Unit State</label>
+		<description>Raw unit state byte from 0x21 frames.</description>
+		<state readOnly="true" pattern="%d"/>
+	</channel-type>
+
+	<channel-type id="display-mode" advanced="true">
+		<item-type>Number</item-type>
+		<label>Display Mode</label>
+		<description>Raw display mode byte from 0x21 frames.</description>
+		<state readOnly="true" pattern="%d"/>
+	</channel-type>
+
+	<channel-type id="temperature-sensor">
+		<item-type>Number:Temperature</item-type>
+		<label>Temperature</label>
+		<category>Temperature</category>
+		<tags>
+			<point>Measurement</point>
+			<property>Temperature</property>
+		</tags>
+		<state readOnly="true" pattern="%.0f %unit%"/>
+	</channel-type>
+
+	<channel-type id="temperature-sensor-advanced" advanced="true">
+		<item-type>Number:Temperature</item-type>
+		<label>Temperature</label>
+		<category>Temperature</category>
+		<tags>
+			<point>Measurement</point>
+			<property>Temperature</property>
+		</tags>
+		<state readOnly="true" pattern="%.0f %unit%"/>
+	</channel-type>
+
+	<channel-type id="temperature-precise" advanced="true">
+		<item-type>Number:Temperature</item-type>
+		<label>Precise Temperature</label>
+		<category>Temperature</category>
+		<tags>
+			<point>Measurement</point>
+			<property>Temperature</property>
+		</tags>
+		<state readOnly="true" pattern="%.1f %unit%"/>
+	</channel-type>
+
+	<channel-type id="fan-rpm">
+		<item-type>Number</item-type>
+		<label>Fan Speed (RPM)</label>
+		<category>Fan</category>
+		<tags>
+			<point>Measurement</point>
+			<property>Speed</property>
+		</tags>
+		<state readOnly="true" pattern="%d rpm"/>
+	</channel-type>
+
+	<channel-type id="virtual-fan-speed" advanced="true">
+		<item-type>Number</item-type>
+		<label>Fan Speed Step</label>
+		<state readOnly="true" pattern="%d"/>
+	</channel-type>
+
+	<channel-type id="efficiency">
+		<item-type unitHint="%">Number:Dimensionless</item-type>
+		<label>Efficiency</label>
+		<tags>
+			<point>Measurement</point>
+		</tags>
+		<state readOnly="true" min="0" max="100" pattern="%d %unit%"/>
+	</channel-type>
+
+	<channel-type id="efficiency-advanced" advanced="true">
+		<item-type unitHint="%">Number:Dimensionless</item-type>
+		<label>Efficiency</label>
+		<state readOnly="true" min="0" max="100" pattern="%d %unit%"/>
+	</channel-type>
+
+	<channel-type id="humidity">
+		<item-type unitHint="%">Number:Dimensionless</item-type>
+		<label>Humidity</label>
+		<description>Relative humidity measured by the ventilation unit.</description>
+		<category>Humidity</category>
+		<tags>
+			<point>Measurement</point>
+			<property>Humidity</property>
+		</tags>
+		<state readOnly="true" min="0" max="100" pattern="%d %unit%"/>
+	</channel-type>
+
+	<channel-type id="co2">
+		<item-type unitHint="ppm">Number:Dimensionless</item-type>
+		<label>CO2</label>
+		<description>CO2 level measured by the ventilation unit.</description>
+		<category>CarbonDioxide</category>
+		<tags>
+			<point>Measurement</point>
+			<property>CO2</property>
+		</tags>
+		<state readOnly="true" pattern="%d %unit%"/>
+	</channel-type>
+
+	<channel-type id="status-flag">
+		<item-type>Switch</item-type>
+		<label>Status Flag</label>
+		<tags>
+			<point>Status</point>
+		</tags>
+		<state readOnly="true"/>
+	</channel-type>
+
+	<channel-type id="status-flag-advanced" advanced="true">
+		<item-type>Switch</item-type>
+		<label>Status Flag</label>
+		<tags>
+			<point>Status</point>
+		</tags>
+		<state readOnly="true"/>
+	</channel-type>
+
+	<channel-type id="alarm-flag">
+		<item-type>Switch</item-type>
+		<label>Alarm</label>
+		<category>Alarm</category>
+		<tags>
+			<point>Alarm</point>
+		</tags>
+		<state readOnly="true"/>
+	</channel-type>
+
+	<channel-type id="service-interval" advanced="true">
+		<item-type>Number</item-type>
+		<label>Service Reminder Interval</label>
+		<description>Service reminder interval in months.</description>
+		<state readOnly="true" pattern="%d months"/>
+	</channel-type>
+
+	<channel-type id="unit-weekday" advanced="true">
+		<item-type>Number</item-type>
+		<label>Unit Clock Weekday</label>
+		<description>Weekday reported by the unit clock (0=Mon .. 6=Sun).</description>
+		<state readOnly="true">
+			<options>
+				<option value="0">Monday</option>
+				<option value="1">Tuesday</option>
+				<option value="2">Wednesday</option>
+				<option value="3">Thursday</option>
+				<option value="4">Friday</option>
+				<option value="5">Saturday</option>
+				<option value="6">Sunday</option>
+			</options>
+		</state>
+	</channel-type>
+
+	<channel-type id="text-advanced" advanced="true">
+		<item-type>String</item-type>
+		<label>Text Value</label>
+		<state readOnly="true"/>
+	</channel-type>
+
+	<channel-type id="voltage-advanced" advanced="true">
+		<item-type>Number:ElectricPotential</item-type>
+		<label>Supply Voltage</label>
+		<tags>
+			<point>Measurement</point>
+			<property>Voltage</property>
+		</tags>
+		<state readOnly="true" pattern="%.2f %unit%"/>
+	</channel-type>
+
+	<channel-type id="number-advanced" advanced="true">
+		<item-type>Number</item-type>
+		<label>Numeric Value</label>
+		<state readOnly="true" pattern="%d"/>
+	</channel-type>
+
+</thing:thing-descriptions>
