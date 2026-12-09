@@ -465,6 +465,7 @@
     <module>org.openhab.binding.squeezebox</module>
     <module>org.openhab.binding.sunsynk</module>
     <module>org.openhab.binding.surepetcare</module>
+    <module>org.openhab.binding.swegoncasa</module>
     <module>org.openhab.binding.synopanalyzer</module>
     <module>org.openhab.binding.systeminfo</module>
     <module>org.openhab.binding.tacmi</module>
