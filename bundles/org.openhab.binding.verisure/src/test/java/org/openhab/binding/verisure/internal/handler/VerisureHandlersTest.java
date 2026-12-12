@@ -141,4 +141,30 @@ class VerisureHandlersTest {
 
         assertDoesNotThrow(() -> handler.updateTimeStamp("invalid-timestamp"));
     }
+
+    @Test
+    void queuedEventTriggerIsDroppedAfterTargetReinitialization() {
+        Thing eventLogThing = ThingBuilder.create(THING_TYPE_EVENT_LOG, new ThingUID(THING_TYPE_EVENT_LOG, "log1"))
+                .build();
+        Thing alarmThing = ThingBuilder.create(THING_TYPE_ALARM, new ThingUID(THING_TYPE_ALARM, "alarm1")).build();
+
+        VerisureEventLogThingHandler eventLogHandler = new VerisureEventLogThingHandler(eventLogThing);
+        final int[] triggerCount = new int[1];
+        VerisureAlarmThingHandler alarmHandler = new VerisureAlarmThingHandler(alarmThing) {
+            @Override
+            protected void triggerChannel(String channelID, String event) {
+                triggerCount[0]++;
+            }
+        };
+
+        Runnable triggerWhileCurrent = Objects.requireNonNull(eventLogHandler.createEventTrigger(alarmHandler, "ARM"));
+        triggerWhileCurrent.run();
+        assertEquals(1, triggerCount[0]);
+
+        Runnable staleTrigger = Objects.requireNonNull(eventLogHandler.createEventTrigger(alarmHandler, "DISARM"));
+        alarmHandler.dispose();
+        alarmHandler.initialize();
+        staleTrigger.run();
+        assertEquals(1, triggerCount[0]);
+    }
 }

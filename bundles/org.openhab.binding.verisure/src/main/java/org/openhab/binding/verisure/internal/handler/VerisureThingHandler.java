@@ -117,6 +117,7 @@ public abstract class VerisureThingHandler<@NonNull T extends VerisureThingDTO> 
     @Override
     public void initialize() {
         synchronized (triggerLock) {
+            lifecycleGeneration++;
             disposed = false;
         }
         // Do not go online
@@ -134,6 +135,7 @@ public abstract class VerisureThingHandler<@NonNull T extends VerisureThingDTO> 
         logger.debug("dispose on thing: {}", thing);
         synchronized (triggerLock) {
             disposed = true;
+            lifecycleGeneration++;
             for (ScheduledFuture<?> job : pendingTriggerJobs) {
                 job.cancel(false);
             }
@@ -281,12 +283,18 @@ public abstract class VerisureThingHandler<@NonNull T extends VerisureThingDTO> 
                         default:
                             logger.debug("Unhandled event type: {}, event category: {}", eventType, eventCategory);
                     }
+                    long targetGeneration = vth.getActiveLifecycleGeneration();
+                    if (targetGeneration < 0) {
+                        continue;
+                    }
                     synchronized (triggerLock) {
                         if (disposed) {
                             return;
                         }
+                        long sourceGeneration = lifecycleGeneration;
                         logger.debug("Schedule vth {} and event {} with delay {}", vth, eventTranslation, delay);
-                        ScheduledFuture<?> future = scheduler.schedule(new EventTrigger(vth, eventTranslation), delay,
+                        ScheduledFuture<?> future = scheduler.schedule(
+                                new EventTrigger(vth, eventTranslation, sourceGeneration, targetGeneration), delay,
                                 TimeUnit.MILLISECONDS);
                         pendingTriggerJobs.add(future);
                         pendingTriggerJobs.removeIf(ScheduledFuture::isDone);
@@ -352,7 +360,8 @@ public abstract class VerisureThingHandler<@NonNull T extends VerisureThingDTO> 
     private final Object alertLimitLock = new Object();
     private final Object triggerLock = new Object();
     private final Set<ScheduledFuture<?>> pendingTriggerJobs = ConcurrentHashMap.newKeySet();
-    private volatile boolean disposed;
+    private long lifecycleGeneration;
+    private boolean disposed;
 
     private final AtomicReference<@Nullable ChangedAlertLimits> changedAlertLimits = new AtomicReference<>();
 
@@ -522,22 +531,49 @@ public abstract class VerisureThingHandler<@NonNull T extends VerisureThingDTO> 
         }
     }
 
-    private class EventTrigger implements Runnable {
-        private @Nullable VerisureThingHandler<?> vth;
-        private @Nullable String event;
+    long getActiveLifecycleGeneration() {
+        synchronized (triggerLock) {
+            return disposed ? -1L : lifecycleGeneration;
+        }
+    }
 
-        public EventTrigger(@Nullable VerisureThingHandler<?> vth, @Nullable String event) {
+    boolean isLifecycleGenerationActive(long expectedGeneration) {
+        synchronized (triggerLock) {
+            return !disposed && lifecycleGeneration == expectedGeneration;
+        }
+    }
+
+    @Nullable
+    Runnable createEventTrigger(VerisureThingHandler<?> target, String event) {
+        long targetGeneration = target.getActiveLifecycleGeneration();
+        if (targetGeneration < 0) {
+            return null;
+        }
+        long sourceGeneration = getActiveLifecycleGeneration();
+        if (sourceGeneration < 0) {
+            return null;
+        }
+        return new EventTrigger(target, event, sourceGeneration, targetGeneration);
+    }
+
+    private class EventTrigger implements Runnable {
+        private final VerisureThingHandler<?> vth;
+        private final String event;
+        private final long sourceGeneration;
+        private final long targetGeneration;
+
+        public EventTrigger(VerisureThingHandler<?> vth, String event, long sourceGeneration, long targetGeneration) {
             this.vth = vth;
             this.event = event;
+            this.sourceGeneration = sourceGeneration;
+            this.targetGeneration = targetGeneration;
         }
 
         @Override
         public void run() {
-            VerisureThingHandler<?> target = vth;
-            String localEvent = event;
-            if (!disposed && target != null && !target.disposed && localEvent != null) {
-                logger.debug("Trigger Event {} on {} at time {}", localEvent, target, ZonedDateTime.now());
-                target.updateTriggerChannel(localEvent);
+            if (isLifecycleGenerationActive(sourceGeneration) && vth.isLifecycleGenerationActive(targetGeneration)) {
+                logger.debug("Trigger Event {} on {} at time {}", event, vth, ZonedDateTime.now());
+                vth.updateTriggerChannel(event);
             }
         }
     }
