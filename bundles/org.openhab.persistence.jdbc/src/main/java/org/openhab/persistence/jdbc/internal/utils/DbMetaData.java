@@ -12,6 +12,7 @@
  */
 package org.openhab.persistence.jdbc.internal.utils;
 
+import java.sql.Connection;
 import java.sql.DatabaseMetaData;
 import java.sql.SQLException;
 
@@ -44,8 +45,8 @@ public class DbMetaData {
         HikariDataSource h = Yank.getDefaultConnectionPool();
 
         DatabaseMetaData meta;
-        try {
-            meta = h.getConnection().getMetaData();
+        try (Connection conn = h.getConnection()) {
+            meta = conn.getMetaData();
 
             // Oracle (and some other vendors) do not support
             // some the following methods; therefore, we need
