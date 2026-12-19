@@ -13,6 +13,11 @@
 package org.openhab.persistence.jdbc.internal.db;
 
 import java.math.BigDecimal;
+import java.sql.Connection;
+import java.sql.PreparedStatement;
+import java.sql.ResultSet;
+import java.sql.SQLException;
+import java.sql.Timestamp;
 import java.time.Instant;
 import java.time.LocalDateTime;
 import java.time.ZoneId;
@@ -23,6 +28,7 @@ import java.util.Iterator;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Optional;
 import java.util.Properties;
 import java.util.stream.Collectors;
 
@@ -486,6 +492,99 @@ public class JdbcBaseDAO {
         logger.debug("JDBC::doDeleteItemValues sql={}", sql);
         try {
             Yank.execute(sql, null);
+        } catch (YankSQLException e) {
+            throw new JdbcSQLException(e);
+        }
+    }
+
+    public record TableTimeRange(Object minRaw, Instant minInstant, Object maxRaw, Instant maxInstant) {
+    }
+
+    protected Object formatTimeParameter(Instant instant, ZoneId timeZone) {
+        return Timestamp.valueOf(LocalDateTime.ofInstant(instant, timeZone));
+    }
+
+    protected String selectOldestBatchQuery(String formattedTable, boolean hasMaxRawToKeep, int batchSize) {
+        return (hasMaxRawToKeep
+                ? "SELECT time FROM " + formattedTable + " WHERE time < ? AND time < ? ORDER BY time ASC"
+                : "SELECT time FROM " + formattedTable + " WHERE time < ? ORDER BY time ASC") + " LIMIT " + batchSize;
+    }
+
+    public Optional<TableTimeRange> doGetTableTimeRange(String table) throws JdbcSQLException {
+        final String sql = "SELECT MIN(time), MAX(time) FROM " + formattedIdentifier(table);
+        logger.debug("JDBC::doGetTableTimeRange sql={}", sql);
+        try (Connection conn = Yank.getDefaultConnectionPool().getConnection();
+                PreparedStatement stmt = conn.prepareStatement(sql);
+                ResultSet rs = stmt.executeQuery()) {
+            if (rs.next()) {
+                Object minRaw = rs.getObject(1);
+                Object maxRaw = rs.getObject(2);
+                if (minRaw != null && maxRaw != null) {
+                    return Optional
+                            .of(new TableTimeRange(minRaw, objectAsInstant(minRaw), maxRaw, objectAsInstant(maxRaw)));
+                }
+            }
+            return Optional.empty();
+        } catch (SQLException e) {
+            throw new JdbcSQLException(e);
+        } catch (YankSQLException e) {
+            throw new JdbcSQLException(e);
+        }
+    }
+
+    public long doCountOldRows(String table, Instant cutoff, @Nullable Object maxRawToKeep, ZoneId timeZone)
+            throws JdbcSQLException {
+        final Object cutoffParam = formatTimeParameter(cutoff, timeZone);
+        final String sql = maxRawToKeep != null
+                ? "SELECT COUNT(*) FROM " + formattedIdentifier(table) + " WHERE time < ? AND time < ?"
+                : "SELECT COUNT(*) FROM " + formattedIdentifier(table) + " WHERE time < ?";
+        logger.debug("JDBC::doCountOldRows sql={}", sql);
+        try (Connection conn = Yank.getDefaultConnectionPool().getConnection();
+                PreparedStatement stmt = conn.prepareStatement(sql)) {
+            stmt.setObject(1, cutoffParam);
+            if (maxRawToKeep != null) {
+                stmt.setObject(2, maxRawToKeep);
+            }
+            try (ResultSet rs = stmt.executeQuery()) {
+                return rs.next() ? rs.getLong(1) : 0L;
+            }
+        } catch (SQLException e) {
+            throw new JdbcSQLException(e);
+        } catch (YankSQLException e) {
+            throw new JdbcSQLException(e);
+        }
+    }
+
+    public int doDeleteOldestBatch(String table, Instant cutoff, @Nullable Object maxRawToKeep, int batchSize,
+            ZoneId timeZone) throws JdbcSQLException {
+        final Object cutoffParam = formatTimeParameter(cutoff, timeZone);
+        final String formattedTable = formattedIdentifier(table);
+        final String selectSql = selectOldestBatchQuery(formattedTable, maxRawToKeep != null, batchSize);
+        final String deleteSql = "DELETE FROM " + formattedTable + " WHERE time <= ?";
+        logger.debug("JDBC::doDeleteOldestBatch selectSql={}, batchSize={}", selectSql, batchSize);
+        try (Connection conn = Yank.getDefaultConnectionPool().getConnection()) {
+            Object batchUpperRaw = null;
+            try (PreparedStatement selectStmt = conn.prepareStatement(selectSql)) {
+                selectStmt.setMaxRows(batchSize);
+                selectStmt.setObject(1, cutoffParam);
+                if (maxRawToKeep != null) {
+                    selectStmt.setObject(2, maxRawToKeep);
+                }
+                try (ResultSet rs = selectStmt.executeQuery()) {
+                    while (rs.next()) {
+                        batchUpperRaw = rs.getObject(1);
+                    }
+                }
+            }
+            if (batchUpperRaw == null) {
+                return 0;
+            }
+            try (PreparedStatement deleteStmt = conn.prepareStatement(deleteSql)) {
+                deleteStmt.setObject(1, batchUpperRaw);
+                return deleteStmt.executeUpdate();
+            }
+        } catch (SQLException e) {
+            throw new JdbcSQLException(e);
         } catch (YankSQLException e) {
             throw new JdbcSQLException(e);
         }

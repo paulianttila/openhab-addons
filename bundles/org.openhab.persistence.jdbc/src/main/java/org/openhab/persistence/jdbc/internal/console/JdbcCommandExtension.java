@@ -33,6 +33,7 @@ import org.openhab.persistence.jdbc.internal.ItemTableCheckEntry;
 import org.openhab.persistence.jdbc.internal.ItemTableCheckEntryStatus;
 import org.openhab.persistence.jdbc.internal.JdbcPersistenceService;
 import org.openhab.persistence.jdbc.internal.JdbcPersistenceServiceConstants;
+import org.openhab.persistence.jdbc.internal.JdbcRetentionManager.PruneResult;
 import org.openhab.persistence.jdbc.internal.exceptions.JdbcSQLException;
 import org.osgi.service.component.annotations.Activate;
 import org.osgi.service.component.annotations.Component;
@@ -50,6 +51,7 @@ public class JdbcCommandExtension extends AbstractConsoleCommandExtension implem
     private static final String CMD_SCHEMA = "schema";
     private static final String CMD_TABLES = "tables";
     private static final String CMD_RELOAD = "reload";
+    private static final String CMD_PRUNE = "prune";
     private static final String SUBCMD_SCHEMA_CHECK = "check";
     private static final String SUBCMD_SCHEMA_FIX = "fix";
     private static final String SUBCMD_TABLES_LIST = "list";
@@ -57,7 +59,7 @@ public class JdbcCommandExtension extends AbstractConsoleCommandExtension implem
     private static final String PARAMETER_ALL = "all";
     private static final String PARAMETER_FORCE = "force";
     private static final StringsCompleter CMD_COMPLETER = new StringsCompleter(
-            List.of(CMD_SCHEMA, CMD_TABLES, CMD_RELOAD), false);
+            List.of(CMD_SCHEMA, CMD_TABLES, CMD_RELOAD, CMD_PRUNE), false);
     private static final StringsCompleter SUBCMD_SCHEMA_COMPLETER = new StringsCompleter(
             List.of(SUBCMD_SCHEMA_CHECK, SUBCMD_SCHEMA_FIX), false);
     private static final StringsCompleter SUBCMD_TABLES_COMPLETER = new StringsCompleter(
@@ -134,8 +136,88 @@ public class JdbcCommandExtension extends AbstractConsoleCommandExtension implem
         } else if (args.length == 1 && CMD_RELOAD.equalsIgnoreCase(args[0])) {
             reload(persistenceService, console);
             return true;
+        } else if (args.length >= 2 && CMD_PRUNE.equalsIgnoreCase(args[0])) {
+            return handlePrune(persistenceService, args, console);
         }
         return false;
+    }
+
+    private boolean handlePrune(JdbcPersistenceService persistenceService, String[] args, Console console)
+            throws JdbcSQLException {
+        String itemName = null;
+        int days;
+        boolean force = false;
+
+        if (args.length == 2) {
+            Integer parsed = parsePositiveInt(args[1]);
+            if (parsed == null) {
+                return false;
+            }
+            days = parsed;
+        } else if (args.length == 3) {
+            if (PARAMETER_FORCE.equalsIgnoreCase(args[2])) {
+                Integer parsed = parsePositiveInt(args[1]);
+                if (parsed == null) {
+                    return false;
+                }
+                days = parsed;
+                force = true;
+            } else {
+                Integer parsed = parsePositiveInt(args[2]);
+                if (parsed == null) {
+                    return false;
+                }
+                itemName = args[1];
+                days = parsed;
+            }
+        } else if (args.length == 4 && PARAMETER_FORCE.equalsIgnoreCase(args[3])) {
+            Integer parsed = parsePositiveInt(args[2]);
+            if (parsed == null) {
+                return false;
+            }
+            itemName = args[1];
+            days = parsed;
+            force = true;
+        } else {
+            return false;
+        }
+
+        if (itemName != null && !persistenceService.getItemNameToTableNameMap().containsKey(itemName)) {
+            console.println("Table not found for item '" + itemName + "'");
+            return true;
+        }
+
+        boolean dryRun = !force;
+        try {
+            PruneResult result = persistenceService.prune(itemName, days, dryRun);
+            for (Map.Entry<String, Long> entry : result.perTableCounts().entrySet()) {
+                console.println(String.format("  %s: %d row(s)", entry.getKey(), entry.getValue()));
+            }
+            String keepSuffix = result.keepLastValue() ? " (keeping last value)" : "";
+            if (dryRun) {
+                console.println(String.format(
+                        "Dry run: %d row(s) across %d/%d table(s) older than %d day(s)%s would be deleted (%d ms). Re-run with 'force' to delete.",
+                        result.rowsAffected(), result.tablesPruned(), result.tablesScanned(), days, keepSuffix,
+                        result.durationMs()));
+            } else {
+                console.println(String.format("Deleted %d row(s) across %d/%d table(s) older than %d day(s)%s (%d ms).",
+                        result.rowsAffected(), result.tablesPruned(), result.tablesScanned(), days, keepSuffix,
+                        result.durationMs()));
+            }
+        } catch (IllegalStateException e) {
+            String message = e.getMessage();
+            console.println(message != null ? message : e.toString());
+        }
+        return true;
+    }
+
+    private static @Nullable Integer parsePositiveInt(String value) {
+        try {
+            int parsed = Integer.parseInt(value);
+            return parsed > 0 ? parsed : null;
+        } catch (NumberFormatException e) {
+            return null;
+        }
     }
 
     private void checkSchema(JdbcPersistenceService persistenceService, Console console) throws JdbcSQLException {
@@ -258,7 +340,9 @@ public class JdbcCommandExtension extends AbstractConsoleCommandExtension implem
                 buildCommandUsage(
                         CMD_TABLES + " " + SUBCMD_TABLES_CLEAN + " [<itemName>]" + " [" + PARAMETER_FORCE + "]",
                         "clean inconsistent items (remove from index and drop tables)"),
-                buildCommandUsage(CMD_RELOAD, "reload item index/schema"));
+                buildCommandUsage(CMD_RELOAD, "reload item index/schema"),
+                buildCommandUsage(CMD_PRUNE + " [<itemName>] <days> [" + PARAMETER_FORCE + "]",
+                        "prune rows older than <days> (dry-run by default; add 'force' to delete)"));
     }
 
     @Override
@@ -275,9 +359,20 @@ public class JdbcCommandExtension extends AbstractConsoleCommandExtension implem
                 return SUBCMD_TABLES_COMPLETER.complete(args, cursorArgumentIndex, cursorPosition, candidates);
             } else if (CMD_SCHEMA.equalsIgnoreCase(args[0])) {
                 return SUBCMD_SCHEMA_COMPLETER.complete(args, cursorArgumentIndex, cursorPosition, candidates);
+            } else if (CMD_PRUNE.equalsIgnoreCase(args[0])) {
+                JdbcPersistenceService persistenceService = getPersistenceService();
+                if (persistenceService != null) {
+                    return new StringsCompleter(persistenceService.getItemNames(), true).complete(args,
+                            cursorArgumentIndex, cursorPosition, candidates);
+                }
             }
         } else if (cursorArgumentIndex == 2) {
-            if (CMD_TABLES.equalsIgnoreCase(args[0])) {
+            if (CMD_PRUNE.equalsIgnoreCase(args[0])) {
+                if (parsePositiveInt(args[1]) != null) {
+                    return new StringsCompleter(List.of(PARAMETER_FORCE), false).complete(args, cursorArgumentIndex,
+                            cursorPosition, candidates);
+                }
+            } else if (CMD_TABLES.equalsIgnoreCase(args[0])) {
                 if (SUBCMD_TABLES_CLEAN.equalsIgnoreCase(args[1])) {
                     JdbcPersistenceService persistenceService = getPersistenceService();
                     if (persistenceService != null) {
@@ -297,6 +392,9 @@ public class JdbcCommandExtension extends AbstractConsoleCommandExtension implem
                     }
                 }
             }
+        } else if (cursorArgumentIndex == 3 && CMD_PRUNE.equalsIgnoreCase(args[0])) {
+            return new StringsCompleter(List.of(PARAMETER_FORCE), false).complete(args, cursorArgumentIndex,
+                    cursorPosition, candidates);
         }
         return false;
     }

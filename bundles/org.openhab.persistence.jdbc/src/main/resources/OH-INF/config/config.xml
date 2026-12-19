@@ -238,6 +238,53 @@
 			</options>
 		</parameter>
 
+		<!--
+			# R E T E N T I O N / P R U N I N G
+		-->
+		<parameter name="retentionDays" type="integer" unit="d" min="0" required="false">
+			<label>Retention Period</label>
+			<description>Maximum age of persisted rows in days. Set to 0 to disable automatic pruning (default).</description>
+			<default>0</default>
+		</parameter>
+		<parameter name="retentionKeepLastValue" type="boolean" required="false">
+			<label>Keep Last Value on Prune</label>
+			<description>Always keep the newest row in every item table even if older than the retention period so
+				restoreOnStartup remains intact.</description>
+			<default>true</default>
+		</parameter>
+		<parameter name="retentionIntervalHours" type="integer" unit="h" min="1" required="false">
+			<label>Retention Interval</label>
+			<description>Interval in hours between scheduled pruning runs. If a run hits its time or row budget, catch-up passes
+				run automatically every 15 minutes until drained.</description>
+			<default>24</default>
+		</parameter>
+		<parameter name="retentionBatchSize" type="integer" min="100" required="false">
+			<label>Retention Batch Size</label>
+			<description>Maximum number of rows deleted per transaction batch.</description>
+			<default>2000</default>
+			<advanced>true</advanced>
+		</parameter>
+		<parameter name="retentionMaxRowsPerRun" type="integer" min="0" required="false">
+			<label>Retention Max Rows Per Run</label>
+			<description>Optional cap on rows deleted per scheduled pruning run (0 = unlimited, bounded by Retention Max
+				Duration).</description>
+			<default>0</default>
+			<advanced>true</advanced>
+		</parameter>
+		<parameter name="retentionMaxDurationSeconds" type="integer" unit="s" min="0" required="false">
+			<label>Retention Max Duration</label>
+			<description>Maximum wall-clock duration in seconds per scheduled pruning run (0 = unlimited).</description>
+			<default>300</default>
+			<advanced>true</advanced>
+		</parameter>
+		<parameter name="retentionBatchPauseMs" type="integer" unit="ms" min="0" required="false">
+			<label>Retention Batch Pause</label>
+			<description>Minimum pause in milliseconds between delete batches. Actual pause scales adaptively with batch
+				execution time up to 2000 ms to avoid impacting live writes.</description>
+			<default>50</default>
+			<advanced>true</advanced>
+		</parameter>
+
 	</config-description>
 
 </config-description:config-descriptions>

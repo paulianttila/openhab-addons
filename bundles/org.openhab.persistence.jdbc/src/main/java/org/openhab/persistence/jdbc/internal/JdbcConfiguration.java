@@ -66,6 +66,14 @@ public class JdbcConfiguration {
 
     private int errReconnectThreshold = 0;
 
+    private int retentionDays = 0;
+    private boolean retentionKeepLastValue = true;
+    private int retentionIntervalHours = 24;
+    private int retentionBatchSize = 2000;
+    private int retentionMaxRowsPerRun = 0;
+    private int retentionMaxDurationSeconds = 300;
+    private int retentionBatchPauseMs = 50;
+
     public int timerCount = 0;
     public int time1000Statements = 0;
     public long timer1000 = 0;
@@ -214,6 +222,18 @@ public class JdbcConfiguration {
             enableLogTime = "true".equals(ent) ? Boolean.parseBoolean(ent) : false;
         }
         logger.debug("JDBC::updateConfig: enableLogTime {}", enableLogTime);
+
+        retentionDays = parseIntConfig("retentionDays", 0, 0);
+        retentionKeepLastValue = parseBooleanConfig("retentionKeepLastValue", true);
+        retentionIntervalHours = parseIntConfig("retentionIntervalHours", 24, 1);
+        retentionBatchSize = parseIntConfig("retentionBatchSize", 2000, 100);
+        retentionMaxRowsPerRun = parseIntConfig("retentionMaxRowsPerRun", 0, 0);
+        retentionMaxDurationSeconds = parseIntConfig("retentionMaxDurationSeconds", 300, 0);
+        retentionBatchPauseMs = parseIntConfig("retentionBatchPauseMs", 50, 0);
+        logger.debug(
+                "JDBC::updateConfig: retentionDays={}, retentionKeepLastValue={}, retentionIntervalHours={}, retentionBatchSize={}, retentionMaxRowsPerRun={}, retentionMaxDurationSeconds={}, retentionBatchPauseMs={}",
+                retentionDays, retentionKeepLastValue, retentionIntervalHours, retentionBatchSize,
+                retentionMaxRowsPerRun, retentionMaxDurationSeconds, retentionBatchPauseMs);
 
         // undocumented
         String fd = (String) configuration.get("driverClassName");
@@ -428,6 +448,78 @@ public class JdbcConfiguration {
         // Running once again to prior external configured SqlTypes!
         setSqlTypes();
         this.dbConnected = dbConnected;
+    }
+
+    private int parseIntConfig(String key, int defaultValue, int minValue) {
+        Object raw = configuration.get(key);
+        if (raw == null) {
+            return defaultValue;
+        }
+        int parsed;
+        if (raw instanceof Number number) {
+            parsed = number.intValue();
+        } else {
+            String str = raw.toString().trim();
+            if (str.isEmpty()) {
+                return defaultValue;
+            }
+            try {
+                parsed = Integer.parseInt(str);
+            } catch (NumberFormatException e) {
+                logger.warn("JDBC::updateConfig: invalid integer value '{}' for '{}', using default {}", raw, key,
+                        defaultValue);
+                return defaultValue;
+            }
+        }
+        if (parsed < minValue) {
+            logger.warn("JDBC::updateConfig: value '{}' for '{}' is below minimum {}, clamping to {}", parsed, key,
+                    minValue, minValue);
+            return minValue;
+        }
+        return parsed;
+    }
+
+    private boolean parseBooleanConfig(String key, boolean defaultValue) {
+        Object raw = configuration.get(key);
+        if (raw == null) {
+            return defaultValue;
+        }
+        if (raw instanceof Boolean bool) {
+            return bool.booleanValue();
+        }
+        String str = raw.toString().trim();
+        if (str.isEmpty()) {
+            return defaultValue;
+        }
+        return Boolean.parseBoolean(str);
+    }
+
+    public int getRetentionDays() {
+        return retentionDays;
+    }
+
+    public boolean isRetentionKeepLastValue() {
+        return retentionKeepLastValue;
+    }
+
+    public int getRetentionIntervalHours() {
+        return retentionIntervalHours;
+    }
+
+    public int getRetentionBatchSize() {
+        return retentionBatchSize;
+    }
+
+    public int getRetentionMaxRowsPerRun() {
+        return retentionMaxRowsPerRun;
+    }
+
+    public int getRetentionMaxDurationSeconds() {
+        return retentionMaxDurationSeconds;
+    }
+
+    public int getRetentionBatchPauseMs() {
+        return retentionBatchPauseMs;
     }
 
     public boolean isDriverAvailable() {

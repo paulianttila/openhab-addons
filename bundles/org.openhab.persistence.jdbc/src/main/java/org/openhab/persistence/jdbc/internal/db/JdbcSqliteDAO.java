@@ -12,7 +12,10 @@
  */
 package org.openhab.persistence.jdbc.internal.db;
 
+import java.time.Instant;
+import java.time.ZoneId;
 import java.time.ZonedDateTime;
+import java.time.format.DateTimeFormatter;
 
 import org.eclipse.jdt.annotation.NonNullByDefault;
 import org.eclipse.jdt.annotation.Nullable;
@@ -43,6 +46,8 @@ public class JdbcSqliteDAO extends JdbcBaseDAO {
     private final Logger logger = LoggerFactory.getLogger(JdbcSqliteDAO.class);
 
     private static final String DATETIME_FORMAT = "'%Y-%m-%d %H:%M:%f'";
+    private static final DateTimeFormatter SQLITE_TIMESTAMP_FORMAT = DateTimeFormatter
+            .ofPattern("yyyy-MM-dd HH:mm:ss.SSS");
 
     /********
      * INIT *
@@ -79,6 +84,11 @@ public class JdbcSqliteDAO extends JdbcBaseDAO {
         databaseProps.setProperty("driverClassName", DRIVER_CLASS_NAME);
         // driverClassName OR BETTER USE dataSourceClassName
         // databaseProps.setProperty("dataSourceClassName", DATA_SOURCE_CLASS_NAME);
+    }
+
+    @Override
+    protected Object formatTimeParameter(Instant instant, ZoneId timeZone) {
+        return SQLITE_TIMESTAMP_FORMAT.format(instant.atZone(timeZone));
     }
 
     /**************

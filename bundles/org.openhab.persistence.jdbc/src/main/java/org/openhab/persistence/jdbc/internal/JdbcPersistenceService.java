@@ -76,12 +76,15 @@ public class JdbcPersistenceService extends JdbcMapper implements ModifiablePers
 
     private final ScheduledExecutorService scheduler = Executors.newScheduledThreadPool(1,
             new NamedThreadFactory(JdbcPersistenceServiceConstants.SERVICE_ID));
+    private final JdbcRetentionManager retentionManager;
 
     @Activate
     public JdbcPersistenceService(final @Reference ItemRegistry itemRegistry,
             final @Reference TimeZoneProvider timeZoneProvider) {
         super(timeZoneProvider);
         this.itemRegistry = itemRegistry;
+        this.retentionManager = new JdbcRetentionManager(() -> conf, this::checkDBAccessability,
+                () -> itemNameToTableNameMap, timeZoneProvider::getTimeZone);
     }
 
     /**
@@ -120,6 +123,7 @@ public class JdbcPersistenceService extends JdbcMapper implements ModifiablePers
     @Deactivate
     public void deactivate(final int reason) {
         logger.debug("JDBC::deactivate:  persistence bundle stopping. Disconnecting from database. reason={}", reason);
+        retentionManager.stop();
         // closeConnection();
         initialized = false;
     }
@@ -277,6 +281,7 @@ public class JdbcPersistenceService extends JdbcMapper implements ModifiablePers
 
     private void updateConfig(Map<Object, Object> configuration) {
         logger.debug("JDBC::updateConfig");
+        retentionManager.stop();
 
         conf = new JdbcConfiguration(configuration);
         if (conf.valid && checkDBAccessability()) {
@@ -285,6 +290,7 @@ public class JdbcPersistenceService extends JdbcMapper implements ModifiablePers
                 checkDBSchema();
                 // connection has been established ... initialization completed!
                 initialized = true;
+                retentionManager.start();
             } catch (JdbcSQLException e) {
                 logger.error("Failed to check database schema", e);
                 initialized = false;
@@ -294,6 +300,15 @@ public class JdbcPersistenceService extends JdbcMapper implements ModifiablePers
         }
 
         logger.debug("JDBC::updateConfig: configuration complete for service={}.", getId());
+    }
+
+    public JdbcRetentionManager.PruneResult prune(@Nullable String itemName, int retentionDays, boolean dryRun)
+            throws JdbcSQLException {
+        return retentionManager.pruneManual(itemName, retentionDays, conf.isRetentionKeepLastValue(), dryRun);
+    }
+
+    JdbcRetentionManager getRetentionManager() {
+        return retentionManager;
     }
 
     @Override

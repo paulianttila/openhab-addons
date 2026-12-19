@@ -12,6 +12,7 @@
  */
 package org.openhab.persistence.jdbc.internal.exceptions;
 
+import java.sql.SQLException;
 import java.util.Objects;
 
 import org.eclipse.jdt.annotation.NonNullByDefault;
@@ -29,5 +30,13 @@ public class JdbcSQLException extends JdbcException {
 
     public JdbcSQLException(YankSQLException sqlException) {
         super(Objects.requireNonNull(sqlException.getMessage()));
+    }
+
+    public JdbcSQLException(SQLException sqlException) {
+        super(Objects.requireNonNullElse(sqlException.getMessage(), sqlException.toString()), sqlException);
+    }
+
+    public JdbcSQLException(String message) {
+        super(message);
     }
 }

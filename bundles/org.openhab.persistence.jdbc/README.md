@@ -265,6 +265,34 @@ Issues that can be identified and possibly fixed:
 - Wrong column type. Before fixing this, make sure that time zone is correctly configured.
 - Unexpected column (identify only).
 
+#### Prune Old Values
+
+Automatic retention pruning is disabled by default (`retentionDays=0`).
+When `retentionDays` is set to a positive number of days, old rows are automatically deleted in small, throttled batches on a background thread so live item persistence is not blocked:
+
+| Parameter | Default | Description |
+|---|---|---|
+| `retentionDays` | `0` | Maximum age of persisted rows in days (`0` disables automatic pruning). |
+| `retentionKeepLastValue` | `true` | Always preserves the newest row in each table so `restoreOnStartup` remains intact. |
+| `retentionIntervalHours` | `24` | Hours between scheduled runs. If a run hits its time or row budget, catch-up passes automatically run every 15 minutes until drained. |
+| `retentionBatchSize` | `2000` | Maximum rows deleted per transaction batch. |
+| `retentionMaxRowsPerRun` | `0` | Optional cap on rows deleted per scheduled run (`0` = unlimited, bounded by `retentionMaxDurationSeconds`). |
+| `retentionMaxDurationSeconds` | `300` | Maximum duration in seconds per scheduled run (`0` = unlimited). |
+| `retentionBatchPauseMs` | `50` | Minimum pause between batches; scales adaptively with batch execution time up to 2000 ms. |
+
+You can also trigger pruning manually from the console.
+By default, `jdbc prune` runs in **dry-run (preview) mode** and prints how many rows would be deleted without modifying the database.
+Append `force` to actually delete rows:
+
+```text
+openhab:jdbc prune <days> [force]
+openhab:jdbc prune <itemName> <days> [force]
+```
+
+Note: Deleting rows frees space for reuse inside the database engine, but does not automatically run full-table compaction (`VACUUM` / `OPTIMIZE TABLE`).
+For reclaiming disk space or native time-series retention/compression, use your database engine's native maintenance tools (such as PostgreSQL autovacuum, TimescaleDB retention/compression policies, or periodic SQLite `VACUUM`).
+When using SQLite with pruning enabled, setting `maximumPoolSize=1` (or configuring `busy_timeout` in the JDBC URL) is recommended to prevent `SQLITE_BUSY` errors.
+
 ### For Developers
 
 - Clearly separated source files for the database-specific part of openHAB logic.

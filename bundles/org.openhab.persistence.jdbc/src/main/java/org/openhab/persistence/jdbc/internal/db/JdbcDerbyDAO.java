@@ -182,6 +182,14 @@ public class JdbcDerbyDAO extends JdbcBaseDAO {
      ****************************/
 
     @Override
+    protected String selectOldestBatchQuery(String formattedTable, boolean hasMaxRawToKeep, int batchSize) {
+        return (hasMaxRawToKeep
+                ? "SELECT time FROM " + formattedTable + " WHERE time < ? AND time < ? ORDER BY time ASC"
+                : "SELECT time FROM " + formattedTable + " WHERE time < ? ORDER BY time ASC") + " FETCH FIRST "
+                + batchSize + " ROWS ONLY";
+    }
+
+    @Override
     protected String histItemFilterQueryProvider(FilterCriteria filter, int numberDecimalcount, String table,
             String simpleName, ZoneId timeZone) {
         logger.debug(

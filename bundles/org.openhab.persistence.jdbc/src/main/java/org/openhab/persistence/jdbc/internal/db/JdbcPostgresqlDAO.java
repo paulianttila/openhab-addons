@@ -12,6 +12,8 @@
  */
 package org.openhab.persistence.jdbc.internal.db;
 
+import java.sql.Timestamp;
+import java.time.Instant;
 import java.time.ZoneId;
 import java.time.ZonedDateTime;
 import java.util.List;
@@ -287,6 +289,11 @@ public class JdbcPostgresqlDAO extends JdbcBaseDAO {
     /*****************
      * H E L P E R S *
      *****************/
+    @Override
+    protected Object formatTimeParameter(Instant instant, ZoneId timeZone) {
+        return Timestamp.from(instant);
+    }
+
     @Override
     protected String formattedIdentifier(String identifier) {
         return "\"" + identifier + "\"";
