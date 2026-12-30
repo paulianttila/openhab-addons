@@ -101,8 +101,14 @@ public class VerisureSession {
     private final Gson gson = new Gson();
     private final Set<DeviceStatusListener<VerisureThingDTO>> deviceStatusListeners = ConcurrentHashMap.newKeySet();
     private final Map<BigDecimal, VerisureInstallation> verisureInstallations = new ConcurrentHashMap<>();
-    private static final List<String> APISERVERLIST = Arrays.asList("https://mypages-api01.verisure.com",
-            "https://mypages-api02.verisure.com");
+    static final String PROP_SERVER01_URL = "verisure.server01Url";
+    static final String PROP_SERVER02_URL = "verisure.server02Url";
+    static final String PROP_MYPAGES_URL = "verisure.mypagesUrl";
+    private static final String DEFAULT_API_SERVER_01 = "https://mypages-api01.verisure.com";
+    private static final String DEFAULT_API_SERVER_02 = "https://mypages-api02.verisure.com";
+    private static final Set<String> LOOPBACK_HOSTS = Set.of("127.0.0.1", "localhost", "::1", "[::1]");
+    private final List<String> apiServers;
+    private final String mypagesBaseUrl;
     private long climateRefreshIntervalMs = 0;
     private final Map<BigDecimal, Long> lastClimateRefresh = new ConcurrentHashMap<>();
     private int apiServerInUseIndex = 0;
@@ -117,7 +123,7 @@ public class VerisureSession {
     private static final String STEP_UP_TOKEN = "stepUpToken";
     private static final String TRUST_TOKEN_NAME = "trustTokenName";
     private static final String TRUST_TOKEN_VALUE = "trustTokenValue";
-    private String apiServerInUse = APISERVERLIST.get(apiServerInUseIndex);
+    private String apiServerInUse;
     private String authstring = "";
     private @Nullable String csrf;
     private @Nullable String pinCode;
@@ -145,6 +151,49 @@ public class VerisureSession {
         this.mfaState = mfaState;
         this.storage = storage;
         this.trustTokenKey = trustTokenKey;
+        this.apiServers = List.of(resolveLoopbackOverride(PROP_SERVER01_URL, DEFAULT_API_SERVER_01),
+                resolveLoopbackOverride(PROP_SERVER02_URL, DEFAULT_API_SERVER_02));
+        this.apiServerInUse = this.apiServers.get(0);
+        this.mypagesBaseUrl = resolveLoopbackOverride(PROP_MYPAGES_URL, BASE_URL);
+    }
+
+    static String resolveLoopbackOverride(String propertyName, String defaultUrl) {
+        String override = System.getProperty(propertyName);
+        if (override == null || override.isBlank()) {
+            return defaultUrl;
+        }
+        String trimmed = override.trim();
+        while (trimmed.endsWith("/")) {
+            trimmed = trimmed.substring(0, trimmed.length() - 1);
+        }
+        try {
+            URI uri = new URI(trimmed);
+            String scheme = uri.getScheme();
+            String host = uri.getHost();
+            if (("http".equalsIgnoreCase(scheme) || "https".equalsIgnoreCase(scheme)) && host != null
+                    && LOOPBACK_HOSTS.contains(host.toLowerCase())) {
+                return trimmed;
+            }
+            LoggerFactory.getLogger(VerisureSession.class).warn(
+                    "Ignoring non-loopback URL override for {} ('{}'); only localhost/127.0.0.1/::1 are allowed",
+                    propertyName, trimmed);
+        } catch (URISyntaxException e) {
+            LoggerFactory.getLogger(VerisureSession.class).warn("Ignoring invalid URL override for {} ('{}'): {}",
+                    propertyName, trimmed, e.getMessage());
+        }
+        return defaultUrl;
+    }
+
+    String getMypagesBaseUrl() {
+        return mypagesBaseUrl;
+    }
+
+    List<String> getApiServers() {
+        return apiServers;
+    }
+
+    private String mypagesUrl(String path) {
+        return mypagesBaseUrl + path;
     }
 
     public boolean initialize(@Nullable String authstring, @Nullable String pinCode, String userName, String password,
@@ -367,10 +416,10 @@ public class VerisureSession {
 
     public String getNextApiServer() {
         apiServerInUseIndex++;
-        if (apiServerInUseIndex > (APISERVERLIST.size() - 1)) {
+        if (apiServerInUseIndex > (apiServers.size() - 1)) {
             apiServerInUseIndex = 0;
         }
-        return APISERVERLIST.get(apiServerInUseIndex);
+        return apiServers.get(apiServerInUseIndex);
     }
 
     public void setNumberOfEvents(int numberOfEvents) {
@@ -379,7 +428,7 @@ public class VerisureSession {
 
     public void configureInstallationInstance(BigDecimal installationId)
             throws ExecutionException, InterruptedException, TimeoutException {
-        String url = SET_INSTALLATION + installationId;
+        String url = mypagesUrl("/setinstallation?giid=" + installationId);
         send(httpClient.newRequest(url));
     }
 
@@ -388,10 +437,11 @@ public class VerisureSession {
         SwitchableCookieStore cookieStore = cookieStore();
         // The login page is fetched without the cookies of the session
         cookieStore.setTemporary(this, new HttpCookieStore.Empty());
+        String loginUrl = mypagesUrl("/login.html");
         try {
-            ContentResponse response = send(httpClient.newRequest(LOGIN).method(HttpMethod.GET));
+            ContentResponse response = send(httpClient.newRequest(loginUrl).method(HttpMethod.GET));
             html = response.getContentAsString();
-            logger.trace("url: {} html: {}", LOGIN, html);
+            logger.trace("url: {} html: {}", loginUrl, html);
         } finally {
             cookieStore.setTemporary(this, null);
         }
@@ -640,7 +690,7 @@ public class VerisureSession {
             }
 
             // Handle Legacy Login Headers for j_spring_security_check
-            if (url.contains(LOGON_SUF)) {
+            if (url.contains("/j_spring_security_check")) {
                 // Note: Content-Type is set via request.content() below, don't set it here to avoid duplicates
                 request.headers(h -> {
                     h.add(HttpHeader.REFERER, "https://mypages.verisure.com/login");
@@ -658,7 +708,7 @@ public class VerisureSession {
 
         // 3. Body Content
         if (!"empty".equals(data)) {
-            if (url.contains(LOGON_SUF)) {
+            if (url.contains("/j_spring_security_check")) {
                 // URL encode the username (e.g. '@' -> '%40')
                 // Note: the 'data' parameter is ignored for LOGON_SUF - we always use userName
                 String encodedData = "j_username=" + java.net.URLEncoder.encode(userName, StandardCharsets.UTF_8);
@@ -676,7 +726,7 @@ public class VerisureSession {
 
         logger.debug("HTTP POST Request {}.", request.toString());
         // Log cookies being sent for debugging
-        if (url.contains(LOGON_SUF)) {
+        if (url.contains("/j_spring_security_check")) {
             HttpCookieStore cookieStore = cookies();
             try {
                 URI requestUri = new URI(url);
@@ -691,7 +741,7 @@ public class VerisureSession {
 
     private <T> T postJSONVerisureAPI(String url, String data, Class<T> jsonClass)
             throws ExecutionException, InterruptedException, TimeoutException, JsonSyntaxException, PostToAPIException {
-        for (int cnt = 0; cnt < APISERVERLIST.size(); cnt++) {
+        for (int cnt = 0; cnt < apiServers.size(); cnt++) {
             ContentResponse response = postVerisureAPI(apiServerInUse + url, data, Boolean.TRUE);
             logger.debug("HTTP Response ({})", response.getStatus());
             if (response.getStatus() == HttpStatus.OK_200) {
@@ -742,9 +792,10 @@ public class VerisureSession {
 
     private ApiResponse postVerisureAPIResponse(String urlString, String data, boolean isJSON,
             GraphQLErrors graphQLErrors, boolean retryOnTimeout) {
-        boolean isMyPagesUrl = urlString.contains("https://mypages.verisure.com");
+        boolean isMyPagesUrl = urlString.startsWith(mypagesBaseUrl)
+                || urlString.contains("https://mypages.verisure.com");
         String url = isMyPagesUrl ? urlString : apiServerInUse + urlString;
-        int maxAttempts = isMyPagesUrl ? 1 : APISERVERLIST.size();
+        int maxAttempts = isMyPagesUrl ? 1 : apiServers.size();
         int lastStatus = HttpStatus.SERVICE_UNAVAILABLE_503;
 
         for (int cnt = 0; cnt < maxAttempts; cnt++) {
@@ -951,8 +1002,8 @@ public class VerisureSession {
             vid = "";
             vsAccess = "";
             vsRefresh = "";
-            logger.debug("Attempting to log in to {}, remove all cookies to ensure a fresh session", BASE_URL);
-            URI authUri = new URI(BASE_URL);
+            logger.debug("Attempting to log in to {}, remove all cookies to ensure a fresh session", mypagesBaseUrl);
+            URI authUri = new URI(mypagesBaseUrl);
             HttpCookieStore store = cookies();
             store.match(authUri).forEach(cookie -> {
                 store.remove(authUri, cookie);
@@ -960,16 +1011,17 @@ public class VerisureSession {
 
             // Step 1: GET the login page first to acquire WAF/Imperva cookies
             logger.debug("Fetching login page to acquire WAF cookies");
-            Request loginPageRequest = httpClient.newRequest(LOGIN).method(HttpMethod.GET).headers(h -> {
-                h.add(HttpHeader.ACCEPT,
-                        "text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,image/apng,*/*;q=0.8");
-                h.add(HttpHeader.ACCEPT_LANGUAGE, "sv-SE,sv;q=0.9,en-US;q=0.8,en;q=0.7");
-                h.add(HttpHeader.ACCEPT_ENCODING, "gzip, deflate, br, zstd");
-                h.add("Sec-Fetch-Dest", "document");
-                h.add("Sec-Fetch-Mode", "navigate");
-                h.add("Sec-Fetch-Site", "none");
-                h.add("Sec-Fetch-User", "?1");
-            });
+            Request loginPageRequest = httpClient.newRequest(mypagesUrl("/login.html")).method(HttpMethod.GET)
+                    .headers(h -> {
+                        h.add(HttpHeader.ACCEPT,
+                                "text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,image/apng,*/*;q=0.8");
+                        h.add(HttpHeader.ACCEPT_LANGUAGE, "sv-SE,sv;q=0.9,en-US;q=0.8,en;q=0.7");
+                        h.add(HttpHeader.ACCEPT_ENCODING, "gzip, deflate, br, zstd");
+                        h.add("Sec-Fetch-Dest", "document");
+                        h.add("Sec-Fetch-Mode", "navigate");
+                        h.add("Sec-Fetch-Site", "none");
+                        h.add("Sec-Fetch-User", "?1");
+                    });
             loginPageRequest.timeout(REQUEST_TIMEOUT_MS, TimeUnit.MILLISECONDS);
             ContentResponse loginPageResponse = send(loginPageRequest);
             logger.debug("Login page response status: {}", loginPageResponse.getStatus());
@@ -1012,10 +1064,13 @@ public class VerisureSession {
             throws ExecutionException, InterruptedException, TimeoutException {
         // Step 3: Add the username cookie (required by j_spring_security_check)
         try {
-            URI mypagesUri = new URI(BASE_URL);
-            HttpCookie usernameCookie = HttpCookie.build(USERNAME, userName).domain("mypages.verisure.com").path("/")
-                    .build();
-            store.add(mypagesUri, usernameCookie);
+            URI mypagesUri = new URI(mypagesBaseUrl);
+            String host = mypagesUri.getHost();
+            HttpCookie.Builder cookieBuilder = HttpCookie.build(USERNAME, userName).path("/");
+            if (host != null && !host.isBlank()) {
+                cookieBuilder.domain(host);
+            }
+            store.add(mypagesUri, cookieBuilder.build());
             logger.debug("Added username cookie: {}", userName);
         } catch (URISyntaxException e) {
             logger.debug("Failed to add username cookie: {}", e.getMessage());
@@ -1023,7 +1078,7 @@ public class VerisureSession {
 
         // Step 4: Legacy login, endpoint removed by Verisure (404); non-fatal since the
         // vs-access token suffices
-        String url = LOGON_SUF;
+        String url = mypagesUrl("/j_spring_security_check?locale=sv-SE");
         logger.debug("Login URL: {}", url);
         int httpStatusCode = postVerisureAPI(url, authstring);
         if (httpStatusCode != HttpStatus.OK_200) {
@@ -1033,7 +1088,7 @@ public class VerisureSession {
         }
 
         // Step 5: Verify login by accessing status page
-        url = STATUS;
+        url = mypagesUrl("/se/status");
         Request request = httpClient.newRequest(url).method(HttpMethod.GET).headers(h -> {
             h.add(HttpHeader.ACCEPT,
                     "text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,image/apng,*/*;q=0.8,application/signed-exchange;v=b3;q=0.7");
@@ -1177,7 +1232,7 @@ public class VerisureSession {
         if (name.isEmpty() || value.isEmpty()) {
             return;
         }
-        for (String apiServer : APISERVERLIST) {
+        for (String apiServer : apiServers) {
             // Replaces a cookie with an older value
             store.add(new URI(apiServer), HttpCookie.build(name, value).path("/").build());
         }
