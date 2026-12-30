@@ -20,7 +20,9 @@ import java.time.LocalDate;
 import java.time.ZoneId;
 import java.time.ZonedDateTime;
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ScheduledFuture;
 import java.util.concurrent.TimeUnit;
@@ -31,6 +33,7 @@ import org.eclipse.jdt.annotation.Nullable;
 import org.eclipse.jetty.http.HttpStatus;
 import org.openhab.binding.verisure.internal.VerisureSession;
 import org.openhab.binding.verisure.internal.VerisureThingConfiguration;
+import org.openhab.binding.verisure.internal.action.VerisureAlarmActions;
 import org.openhab.binding.verisure.internal.dto.VerisureAlarmsDTO;
 import org.openhab.binding.verisure.internal.dto.VerisureAlarmsDTO.ArmState;
 import org.openhab.binding.verisure.internal.dto.VerisureArmCheckDTO;
@@ -45,6 +48,7 @@ import org.openhab.core.thing.ChannelUID;
 import org.openhab.core.thing.Thing;
 import org.openhab.core.thing.ThingStatus;
 import org.openhab.core.thing.ThingTypeUID;
+import org.openhab.core.thing.binding.ThingHandlerService;
 import org.openhab.core.types.Command;
 import org.openhab.core.types.RefreshType;
 import org.openhab.core.types.State;
@@ -89,6 +93,38 @@ public class VerisureAlarmThingHandler extends VerisureThingHandler<VerisureAlar
     }
 
     @Override
+    public Collection<Class<? extends ThingHandlerService>> getServices() {
+        return Set.of(VerisureAlarmActions.class);
+    }
+
+    public Map<String, Object> armAway(@Nullable String customPin) {
+        return executeAlarmMutation("ARMED_AWAY", customPin);
+    }
+
+    public Map<String, Object> armHome(@Nullable String customPin) {
+        return executeAlarmMutation("ARMED_HOME", customPin);
+    }
+
+    public Map<String, Object> disarm(@Nullable String customPin) {
+        return executeAlarmMutation("DISARMED", customPin);
+    }
+
+    public Map<String, Object> triggerArmCheck() {
+        VerisureSession session = getSession();
+        if (session == null) {
+            return Map.of("success", false, "message", "Verisure session is not available");
+        }
+        synchronized (this) {
+            ScheduledFuture<?> job = armCheckJob;
+            if (job != null && !job.isDone()) {
+                return Map.of("success", false, "message", "Arm check is already running");
+            }
+        }
+        startArmCheck();
+        return Map.of("success", true, "message", "Arm check started");
+    }
+
+    @Override
     public void dispose() {
         synchronized (this) {
             armCheckSession++;
@@ -119,62 +155,75 @@ public class VerisureAlarmThingHandler extends VerisureThingHandler<VerisureAlar
     }
 
     private void handleAlarmState(Command command) {
+        executeAlarmMutation(command.toString(), null);
+    }
+
+    private Map<String, Object> executeAlarmMutation(String targetState, @Nullable String customPin) {
         String deviceId = config.getDeviceId();
         VerisureSession session = getSession();
-        if (session != null) {
-            VerisureAlarmsDTO alarm = session.getVerisureThing(deviceId, getVerisureThingClass());
-            if (alarm != null) {
-                BigDecimal installationId = alarm.getSiteId();
-                String pinCode = session.getPinCode(installationId);
+        if (session == null) {
+            return Map.of("success", false, "message", "Verisure session is not available");
+        }
+        VerisureAlarmsDTO alarm = session.getVerisureThing(deviceId, getVerisureThingClass());
+        if (alarm == null) {
+            return Map.of("success", false, "message", "Alarm device state is not available");
+        }
+        BigDecimal installationId = alarm.getSiteId();
+        String pinCode = (customPin != null && !customPin.isBlank()) ? customPin.trim()
+                : session.getPinCode(installationId);
 
-                if (pinCode != null) {
-                    String url = START_GRAPHQL;
-                    String operation, state = "";
+        if (pinCode == null || pinCode.isBlank()) {
+            logger.warn("PIN code is not configured! Mandatory to control Alarm!");
+            return Map.of("success", false, "message", "PIN code is not configured");
+        }
 
-                    switch (command.toString()) {
-                        case "DISARMED":
-                            operation = "disarm";
-                            state = "armStateDisarm";
-                            break;
-                        case "ARMED_HOME":
-                            operation = "armHome";
-                            state = "armStateArmHome";
-                            break;
-                        case "ARMED_AWAY":
-                            operation = "armAway";
-                            state = "armStateArmAway";
-                            break;
-                        default:
-                            logger.warn("Unknown alarm command: {}", command);
-                            return;
-                    }
+        String url = START_GRAPHQL;
+        String operation;
+        String state;
 
-                    ArrayList<AlarmDTO> list = new ArrayList<>();
-                    AlarmDTO alarmJSON = new AlarmDTO();
-                    VariablesDTO variables = new VariablesDTO();
+        switch (targetState) {
+            case "DISARMED":
+                operation = "disarm";
+                state = "armStateDisarm";
+                break;
+            case "ARMED_HOME":
+                operation = "armHome";
+                state = "armStateArmHome";
+                break;
+            case "ARMED_AWAY":
+                operation = "armAway";
+                state = "armStateArmAway";
+                break;
+            default:
+                logger.warn("Unknown alarm command: {}", targetState);
+                return Map.of("success", false, "message", "Unknown alarm command: " + targetState);
+        }
 
-                    variables.setCode(pinCode);
-                    variables.setGiid(installationId.toString());
-                    alarmJSON.setVariables(variables);
-                    alarmJSON.setOperationName(operation);
-                    String query = "mutation " + operation + "($giid: String!, $code: String!) {\n  " + state
-                            + "(giid: $giid, code: $code)\n}\n";
-                    alarmJSON.setQuery(query);
-                    list.add(alarmJSON);
+        ArrayList<AlarmDTO> list = new ArrayList<>();
+        AlarmDTO alarmJSON = new AlarmDTO();
+        VariablesDTO variables = new VariablesDTO();
 
-                    String queryQLAlarmSetState = gson.toJson(list);
-                    logger.debug("Trying to set alarm state to {} with URL {}", operation, url);
+        variables.setCode(pinCode);
+        variables.setGiid(installationId.toString());
+        alarmJSON.setVariables(variables);
+        alarmJSON.setOperationName(operation);
+        String query = "mutation " + operation + "($giid: String!, $code: String!) {\n  " + state
+                + "(giid: $giid, code: $code)\n}\n";
+        alarmJSON.setQuery(query);
+        list.add(alarmJSON);
 
-                    int httpResultCode = session.sendCommand(url, queryQLAlarmSetState, installationId);
-                    if (httpResultCode == HttpStatus.OK_200) {
-                        logger.debug("Alarm status successfully changed!");
-                    } else {
-                        logger.warn("Could not send command, HTTP result code: {}", httpResultCode);
-                    }
-                } else {
-                    logger.warn("PIN code is not configured! Mandatory to control Alarm!");
-                }
-            }
+        String queryQLAlarmSetState = gson.toJson(list);
+        logger.debug("Trying to set alarm state to {} with URL {}", operation, url);
+
+        int httpResultCode = session.sendCommand(url, queryQLAlarmSetState, installationId);
+        if (httpResultCode == HttpStatus.OK_200) {
+            logger.debug("Alarm status successfully changed!");
+            scheduleImmediateRefresh(REFRESH_DELAY_SECONDS);
+            return Map.of("success", true, "message", "Alarm command '" + operation + "' succeeded");
+        } else {
+            logger.warn("Could not send command, HTTP result code: {}", httpResultCode);
+            return Map.of("success", false, "message",
+                    "Alarm command '" + operation + "' failed (HTTP " + httpResultCode + ")");
         }
     }
 

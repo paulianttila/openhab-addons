@@ -1497,6 +1497,24 @@ public class VerisureSession {
     }
 
     /**
+     * Immediately asks the climate sensors of all known installations to report fresh values.
+     *
+     * @return true if at least one installation was requested successfully
+     */
+    public synchronized boolean refreshClimateSensorsNow() {
+        if (disposed || verisureInstallations.isEmpty() || !logIn()) {
+            return false;
+        }
+        boolean anySucceeded = false;
+        for (VerisureInstallation installation : verisureInstallations.values()) {
+            if (sendClimateSensorRefresh(installation)) {
+                anySucceeded = true;
+            }
+        }
+        return anySucceeded;
+    }
+
+    /**
      * Asks the climate sensors of an installation to report fresh values if the configured interval has passed.
      * The sensors answer asynchronously, so the values show up in a later refresh.
      */
@@ -1511,7 +1529,12 @@ public class VerisureSession {
         if (last != null && now - last < interval) {
             return;
         }
-        lastClimateRefresh.put(installationId, now);
+        sendClimateSensorRefresh(installation);
+    }
+
+    private boolean sendClimateSensorRefresh(VerisureInstallation installation) {
+        BigDecimal installationId = installation.getInstallationId();
+        lastClimateRefresh.put(installationId, System.currentTimeMillis());
         String operation = "RefreshClimateSensorValues";
         VariablesDTO variables = new VariablesDTO();
         variables.setGiid(installationId.toString());
@@ -1521,7 +1544,9 @@ public class VerisureSession {
                 GraphQLErrors.FAIL);
         if (httpResultCode != HttpStatus.OK_200) {
             logger.debug("Failed to refresh climate sensors, HTTP result code {}", httpResultCode);
+            return false;
         }
+        return true;
     }
 
     private Map<String, Battery> getBatteryStatus(VerisureInstallation installation) {

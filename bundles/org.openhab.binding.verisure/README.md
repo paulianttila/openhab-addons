@@ -663,5 +663,37 @@ when
 then
     logInfo("RULES", "A DoorWindow trigger event was detected:" + receivedEvent.toString())
 end
+```
 
+## Thing Actions
+
+This binding provides Thing Actions in the `verisure` scope for rules and scripts.
+Each action returns a `Map<String, Object>` with `success` (`Boolean`) and `message` (`String`).
+
+### Bridge Actions (`verisure:bridge`)
+
+- `refresh()` — trigger an immediate poll of all Verisure devices
+- `refreshClimateSensors()` — ask climate sensors to report fresh values
+- `requestMfa()` — request a new MFA verification code
+- `submitMfaCode(String code)` — submit a one-time verification code and trust this device
+- `resetAuthentication()` — clear stored trust token and cookies and restart login
+
+### Alarm Actions (`verisure:alarm`)
+
+- `armAway([String pin])` — arm in AWAY mode (uses configured Bridge PIN if omitted)
+- `armHome([String pin])` — arm in HOME mode (uses configured Bridge PIN if omitted)
+- `disarm([String pin])` — disarm the alarm (uses configured Bridge PIN if omitted)
+- `armCheck()` — start an arm-readiness check
+
+### SmartLock Actions (`verisure:smartLock`)
+
+- `lock([String pin])` — lock the SmartLock (uses configured Bridge PIN if omitted)
+- `unlock([String pin])` — unlock the SmartLock (uses configured Bridge PIN if omitted)
+
+```java
+val bridgeActions = getActions("verisure", "verisure:bridge:myverisure")
+bridgeActions.refresh()
+
+val alarmActions = getActions("verisure", "verisure:alarm:myverisure:alarm123456")
+val result = alarmActions.armHome()
 ```

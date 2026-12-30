@@ -16,13 +16,16 @@ import static org.openhab.binding.verisure.internal.VerisureBindingConstants.*;
 
 import java.math.BigDecimal;
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 
 import org.eclipse.jdt.annotation.NonNullByDefault;
 import org.eclipse.jdt.annotation.Nullable;
 import org.eclipse.jetty.http.HttpStatus;
 import org.openhab.binding.verisure.internal.VerisureSession;
+import org.openhab.binding.verisure.internal.action.VerisureSmartLockActions;
 import org.openhab.binding.verisure.internal.dto.VerisureBatteryStatusDTO;
 import org.openhab.binding.verisure.internal.dto.VerisureSmartLockConfigurationDTO.Configuration;
 import org.openhab.binding.verisure.internal.dto.VerisureSmartLocksDTO;
@@ -35,6 +38,7 @@ import org.openhab.core.thing.ChannelUID;
 import org.openhab.core.thing.Thing;
 import org.openhab.core.thing.ThingStatus;
 import org.openhab.core.thing.ThingTypeUID;
+import org.openhab.core.thing.binding.ThingHandlerService;
 import org.openhab.core.types.Command;
 import org.openhab.core.types.RefreshType;
 import org.openhab.core.types.State;
@@ -60,6 +64,19 @@ public class VerisureSmartLockThingHandler extends VerisureThingHandler<Verisure
     }
 
     @Override
+    public Collection<Class<? extends ThingHandlerService>> getServices() {
+        return Set.of(VerisureSmartLockActions.class);
+    }
+
+    public Map<String, Object> lock(@Nullable String customPin) {
+        return executeSmartLockMutation(true, customPin);
+    }
+
+    public Map<String, Object> unlock(@Nullable String customPin) {
+        return executeSmartLockMutation(false, customPin);
+    }
+
+    @Override
     public void handleCommand(ChannelUID channelUID, Command command) {
         logger.debug("handleCommand, channel: {}, command: {}", channelUID, command);
         if (command instanceof RefreshType) {
@@ -81,55 +98,64 @@ public class VerisureSmartLockThingHandler extends VerisureThingHandler<Verisure
     }
 
     private void handleSmartLockState(Command command) {
+        if (command == OnOffType.ON) {
+            executeSmartLockMutation(true, null);
+        } else if (command == OnOffType.OFF) {
+            executeSmartLockMutation(false, null);
+        } else {
+            logger.debug("Unknown command! {}", command);
+        }
+    }
+
+    private Map<String, Object> executeSmartLockMutation(boolean lock, @Nullable String customPin) {
         String deviceId = config.getDeviceId();
         VerisureSession session = getSession();
-        if (session != null) {
-            VerisureSmartLocksDTO smartLock = session.getVerisureThing(deviceId, getVerisureThingClass());
-            if (smartLock != null) {
-                BigDecimal installationId = smartLock.getSiteId();
-                String pinCode = session.getPinCode(installationId);
-                if (pinCode != null) {
-                    String url = START_GRAPHQL;
-                    String operation;
-                    if (command == OnOffType.OFF) {
-                        operation = "DoorUnlock";
-                    } else if (command == OnOffType.ON) {
-                        operation = "DoorLock";
-                    } else {
-                        logger.debug("Unknown command! {}", command);
-                        return;
-                    }
+        if (session == null) {
+            return Map.of("success", false, "message", "Verisure session is not available");
+        }
+        VerisureSmartLocksDTO smartLock = session.getVerisureThing(deviceId, getVerisureThingClass());
+        if (smartLock == null) {
+            return Map.of("success", false, "message", "SmartLock device state is not available");
+        }
+        BigDecimal installationId = smartLock.getSiteId();
+        String pinCode = (customPin != null && !customPin.isBlank()) ? customPin.trim()
+                : session.getPinCode(installationId);
+        if (pinCode == null || pinCode.isBlank()) {
+            logger.warn("PIN code is not configured! It is mandatory to control SmartLock!");
+            return Map.of("success", false, "message", "PIN code is not configured");
+        }
 
-                    ArrayList<SmartLockDTO> list = new ArrayList<>();
-                    SmartLockDTO smartLockJSON = new SmartLockDTO();
-                    VariablesDTO variables = new VariablesDTO();
-                    InputDTO input = new InputDTO();
+        String url = START_GRAPHQL;
+        String operation = lock ? "DoorLock" : "DoorUnlock";
 
-                    variables.setDeviceLabel(deviceId);
-                    variables.setGiid(installationId.toString());
-                    input.setCode(pinCode);
-                    variables.setInput(input);
-                    smartLockJSON.setOperationName(operation);
-                    smartLockJSON.setVariables(variables);
-                    String query = "mutation " + operation
-                            + "($giid: String!, $deviceLabel: String!, $input: LockDoorInput!) {\n  " + operation
-                            + "(giid: $giid, deviceLabel: $deviceLabel, input: $input)\n}\n";
-                    smartLockJSON.setQuery(query);
-                    list.add(smartLockJSON);
+        ArrayList<SmartLockDTO> list = new ArrayList<>();
+        SmartLockDTO smartLockJSON = new SmartLockDTO();
+        VariablesDTO variables = new VariablesDTO();
+        InputDTO input = new InputDTO();
 
-                    String queryQLSmartLockSetState = gson.toJson(list);
-                    logger.debug("Trying to set SmartLock state to {} with URL {}", operation, url);
+        variables.setDeviceLabel(deviceId);
+        variables.setGiid(installationId.toString());
+        input.setCode(pinCode);
+        variables.setInput(input);
+        smartLockJSON.setOperationName(operation);
+        smartLockJSON.setVariables(variables);
+        String query = "mutation " + operation + "($giid: String!, $deviceLabel: String!, $input: LockDoorInput!) {\n  "
+                + operation + "(giid: $giid, deviceLabel: $deviceLabel, input: $input)\n}\n";
+        smartLockJSON.setQuery(query);
+        list.add(smartLockJSON);
 
-                    int httpResultCode = session.sendCommand(url, queryQLSmartLockSetState, installationId);
-                    if (httpResultCode == HttpStatus.OK_200) {
-                        logger.debug("SmartLock status successfully changed!");
-                    } else {
-                        logger.warn("Failed to send command, HTTP result code {}", httpResultCode);
-                    }
-                } else {
-                    logger.warn("PIN code is not configured! It is mandatory to control SmartLock!");
-                }
-            }
+        String queryQLSmartLockSetState = gson.toJson(list);
+        logger.debug("Trying to set SmartLock state to {} with URL {}", operation, url);
+
+        int httpResultCode = session.sendCommand(url, queryQLSmartLockSetState, installationId);
+        if (httpResultCode == HttpStatus.OK_200) {
+            logger.debug("SmartLock status successfully changed!");
+            scheduleImmediateRefresh(REFRESH_DELAY_SECONDS);
+            return Map.of("success", true, "message", "SmartLock command '" + operation + "' succeeded");
+        } else {
+            logger.warn("Failed to send command, HTTP result code {}", httpResultCode);
+            return Map.of("success", false, "message",
+                    "SmartLock command '" + operation + "' failed (HTTP " + httpResultCode + ")");
         }
     }
 

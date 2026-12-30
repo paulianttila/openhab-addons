@@ -30,6 +30,7 @@ import org.openhab.binding.verisure.internal.DeviceStatusListener;
 import org.openhab.binding.verisure.internal.VerisureBridgeConfiguration;
 import org.openhab.binding.verisure.internal.VerisureMfaState;
 import org.openhab.binding.verisure.internal.VerisureSession;
+import org.openhab.binding.verisure.internal.action.VerisureBridgeActions;
 import org.openhab.binding.verisure.internal.discovery.VerisureThingDiscoveryService;
 import org.openhab.binding.verisure.internal.dto.VerisureThingDTO;
 import org.openhab.binding.verisure.internal.web.VerisureAuthService;
@@ -307,7 +308,24 @@ public class VerisureBridgeHandler extends BaseBridgeHandler {
 
     @Override
     public Collection<Class<? extends ThingHandlerService>> getServices() {
-        return Set.of(VerisureThingDiscoveryService.class);
+        return Set.of(VerisureThingDiscoveryService.class, VerisureBridgeActions.class);
+    }
+
+    /**
+     * Schedules an immediate status refresh of all Verisure devices.
+     */
+    public void triggerRefreshNow() {
+        scheduleImmediateRefresh(0);
+    }
+
+    /**
+     * Asks all Verisure climate sensors to report fresh temperature and humidity values.
+     *
+     * @return true if the refresh request succeeded
+     */
+    public boolean refreshClimateSensorsNow() {
+        VerisureSession currentSession = this.session;
+        return currentSession != null && currentSession.refreshClimateSensorsNow();
     }
 
     private void refreshAndUpdateStatus() {
