@@ -32,6 +32,7 @@ import org.openhab.binding.verisure.internal.VerisureMfaState;
 import org.openhab.binding.verisure.internal.VerisureSession;
 import org.openhab.binding.verisure.internal.discovery.VerisureThingDiscoveryService;
 import org.openhab.binding.verisure.internal.dto.VerisureThingDTO;
+import org.openhab.binding.verisure.internal.web.VerisureAuthService;
 import org.openhab.core.config.core.Configuration;
 import org.openhab.core.storage.Storage;
 import org.openhab.core.thing.Bridge;
@@ -64,6 +65,7 @@ public class VerisureBridgeHandler extends BaseBridgeHandler {
     private final ReentrantLock immediateRefreshJobLock = new ReentrantLock();
     private final HttpClient httpClient;
     private final Storage<String> storage;
+    private final @Nullable VerisureAuthService authService;
     private final VerisureMfaState mfaState = new VerisureMfaState();
 
     private String authstring = "";
@@ -74,9 +76,15 @@ public class VerisureBridgeHandler extends BaseBridgeHandler {
     private @Nullable VerisureSession session;
 
     public VerisureBridgeHandler(Bridge bridge, HttpClient httpClient, Storage<String> storage) {
+        this(bridge, httpClient, storage, null);
+    }
+
+    public VerisureBridgeHandler(Bridge bridge, HttpClient httpClient, Storage<String> storage,
+            @Nullable VerisureAuthService authService) {
         super(bridge);
         this.httpClient = httpClient;
         this.storage = storage;
+        this.authService = authService;
     }
 
     @Override
@@ -107,6 +115,10 @@ public class VerisureBridgeHandler extends BaseBridgeHandler {
     @Override
     public void initialize() {
         logger.debug("Initializing Verisure Binding");
+        VerisureAuthService service = authService;
+        if (service != null) {
+            service.registerBridge(this);
+        }
         VerisureBridgeConfiguration config = getConfigAs(VerisureBridgeConfiguration.class);
 
         this.pinCode = config.pin;
@@ -142,6 +154,10 @@ public class VerisureBridgeHandler extends BaseBridgeHandler {
     @Override
     public void dispose() {
         logger.debug("Handler disposed.");
+        VerisureAuthService service = authService;
+        if (service != null) {
+            service.unregisterBridge(this);
+        }
         Future<?> initializeJob = this.initializeJob;
         if (initializeJob != null) {
             initializeJob.cancel(true);
@@ -180,6 +196,93 @@ public class VerisureBridgeHandler extends BaseBridgeHandler {
         // Forget the trusted device
         storage.remove(getThing().getUID().toString());
         super.handleRemoval();
+    }
+
+    public VerisureMfaState.Status getMfaStatus() {
+        return mfaState.getStatus();
+    }
+
+    public String getMfaDestination() {
+        return mfaState.getDestination();
+    }
+
+    public String getConfiguredUsername() {
+        return getConfigAs(VerisureBridgeConfiguration.class).username;
+    }
+
+    public boolean hasPersistedTrustToken() {
+        return storage.get(getThing().getUID().toString()) != null;
+    }
+
+    public String getAuthStatusMessage() {
+        return switch (mfaState.getStatus()) {
+            case CODE_REQUESTED -> {
+                String dest = mfaState.getDestination();
+                yield dest.isBlank() ? "Verification code requested. Enter the code to trust this device."
+                        : "Verification code sent to " + dest + ". Enter the code to trust this device.";
+            }
+            case CODE_REJECTED -> "Verification code was rejected. Request a new code and try again.";
+            case REQUEST_FAILED -> "Failed to request a verification code from Verisure.";
+            case NOT_REQUIRED -> getThing().getStatus() == ThingStatus.ONLINE ? "Authenticated and online."
+                    : "Bridge status: " + getThing().getStatus();
+        };
+    }
+
+    /**
+     * Requests a new MFA verification code from Verisure.
+     *
+     * @return true if a verification code is now pending or the bridge logged in directly
+     */
+    public boolean requestMfa() {
+        VerisureSession currentSession = this.session;
+        if (currentSession == null) {
+            return false;
+        }
+        boolean loggedIn = currentSession.requestNewMfaCode();
+        if (loggedIn) {
+            updateStatus(ThingStatus.ONLINE);
+            clearMfaCode();
+            scheduleImmediateRefresh(0);
+            return true;
+        }
+        updateOfflineStatus(null);
+        return mfaState.getStatus() == VerisureMfaState.Status.CODE_REQUESTED;
+    }
+
+    /**
+     * Submits an MFA verification code directly without modifying bridge configuration.
+     *
+     * @param code the one-time verification code
+     * @return true if verification succeeded and the bridge is now authenticated
+     */
+    public boolean submitMfaCode(String code) {
+        VerisureSession currentSession = this.session;
+        if (currentSession == null || code.isBlank()) {
+            return false;
+        }
+        boolean accepted = currentSession.submitMfaCode(code.trim());
+        if (accepted) {
+            updateStatus(ThingStatus.ONLINE);
+            clearMfaCode();
+            scheduleImmediateRefresh(0);
+            return true;
+        }
+        updateOfflineStatus(null);
+        return false;
+    }
+
+    /**
+     * Clears persisted trust token and session cookies and restarts authentication.
+     */
+    public void resetAuthentication() {
+        VerisureSession currentSession = this.session;
+        mfaState.restart();
+        dispose();
+        if (currentSession != null) {
+            currentSession.clearCookies();
+        }
+        storage.remove(getThing().getUID().toString());
+        initialize();
     }
 
     public <T extends VerisureThingDTO> boolean registerObjectStatusListener(

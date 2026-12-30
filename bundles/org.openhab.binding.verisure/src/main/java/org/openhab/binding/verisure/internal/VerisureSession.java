@@ -931,6 +931,57 @@ public class VerisureSession {
         return null;
     }
 
+    /**
+     * Submits a verification code directly (e.g., from the {@code /verisure} web UI, Karaf console, or Thing Actions)
+     * without requiring a bridge configuration reload.
+     *
+     * @param code the one-time verification code
+     * @return true if verification and login succeeded
+     */
+    public synchronized boolean submitMfaCode(String code) {
+        if (disposed || code.isBlank() || !mfaState.isCodeRequested(userName)) {
+            return false;
+        }
+        this.mfaCode = code.trim();
+        if (!validateMfaCode()) {
+            return false;
+        }
+        try {
+            return completeLogin(cookies()) && (installationsLoaded || getInstallations());
+        } catch (ExecutionException | InterruptedException | TimeoutException e) {
+            if (e instanceof InterruptedException) {
+                Thread.currentThread().interrupt();
+            }
+            logger.warn("Failed to complete login after MFA verification: {}", e.getMessage());
+            return false;
+        }
+    }
+
+    /**
+     * Requests a fresh MFA verification code by clearing active session tokens and starting a new login flow.
+     *
+     * @return true if a new verification code was requested or the device logged in directly
+     */
+    public synchronized boolean requestNewMfaCode() {
+        if (disposed) {
+            return false;
+        }
+        mfaState.restart();
+        vid = "";
+        vsAccess = "";
+        vsRefresh = "";
+        try {
+            return startFreshLogin();
+        } catch (ExecutionException | InterruptedException | TimeoutException | URISyntaxException
+                | HttpResponseException e) {
+            if (e instanceof InterruptedException) {
+                Thread.currentThread().interrupt();
+            }
+            logger.warn("Failed to request new MFA verification code: {}", e.getMessage());
+            return false;
+        }
+    }
+
     private synchronized boolean logIn() {
         if (disposed) {
             return false;
@@ -948,52 +999,7 @@ public class VerisureSession {
             if (sessionState == SessionState.COMMUNICATION_ERROR) {
                 return false;
             }
-            vid = "";
-            vsAccess = "";
-            vsRefresh = "";
-            logger.debug("Attempting to log in to {}, remove all cookies to ensure a fresh session", BASE_URL);
-            URI authUri = new URI(BASE_URL);
-            HttpCookieStore store = cookies();
-            store.match(authUri).forEach(cookie -> {
-                store.remove(authUri, cookie);
-            });
-
-            // Step 1: GET the login page first to acquire WAF/Imperva cookies
-            logger.debug("Fetching login page to acquire WAF cookies");
-            Request loginPageRequest = httpClient.newRequest(LOGIN).method(HttpMethod.GET).headers(h -> {
-                h.add(HttpHeader.ACCEPT,
-                        "text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,image/apng,*/*;q=0.8");
-                h.add(HttpHeader.ACCEPT_LANGUAGE, "sv-SE,sv;q=0.9,en-US;q=0.8,en;q=0.7");
-                h.add(HttpHeader.ACCEPT_ENCODING, "gzip, deflate, br, zstd");
-                h.add("Sec-Fetch-Dest", "document");
-                h.add("Sec-Fetch-Mode", "navigate");
-                h.add("Sec-Fetch-Site", "none");
-                h.add("Sec-Fetch-User", "?1");
-            });
-            loginPageRequest.timeout(REQUEST_TIMEOUT_MS, TimeUnit.MILLISECONDS);
-            ContentResponse loginPageResponse = send(loginPageRequest);
-            logger.debug("Login page response status: {}", loginPageResponse.getStatus());
-
-            // Step 2: Call /auth/login to get tokens, a trusted device is not asked for a verification code
-            addTrustCookie(store);
-            String url = AUTH_LOGIN;
-            ApiResponse loginResponse = postVerisureAPIResponse(url, "empty", GraphQLErrors.IGNORE);
-            int httpStatusCode = loginResponse.status();
-            if (httpStatusCode == HttpStatus.OK_200
-                    && !getString(parseObject(loginResponse.body()), STEP_UP_TOKEN).isEmpty()) {
-                vsAccess = "";
-                vsRefresh = "";
-                requestMfaCode();
-                return false;
-            }
-            analyzeCookies();
-            String accessToken = vsAccess;
-            if (httpStatusCode != HttpStatus.OK_200 || accessToken == null || accessToken.isEmpty()) {
-                logger.debug("Failed to login, /auth/login HTTP status code: {}", httpStatusCode);
-                return false;
-            }
-            mfaState.codeAccepted();
-            return completeLogin(store);
+            return startFreshLogin();
         } catch (ExecutionException | InterruptedException | TimeoutException | URISyntaxException
                 | HttpResponseException e) {
             if (e instanceof InterruptedException) {
@@ -1006,6 +1012,56 @@ public class VerisureSession {
             }
         }
         return false;
+    }
+
+    private boolean startFreshLogin() throws ExecutionException, InterruptedException, TimeoutException,
+            URISyntaxException, HttpResponseException {
+        vid = "";
+        vsAccess = "";
+        vsRefresh = "";
+        logger.debug("Attempting to log in to {}, remove all cookies to ensure a fresh session", BASE_URL);
+        URI authUri = new URI(BASE_URL);
+        HttpCookieStore store = cookies();
+        store.match(authUri).forEach(cookie -> {
+            store.remove(authUri, cookie);
+        });
+
+        // Step 1: GET the login page first to acquire WAF/Imperva cookies
+        logger.debug("Fetching login page to acquire WAF cookies");
+        Request loginPageRequest = httpClient.newRequest(LOGIN).method(HttpMethod.GET).headers(h -> {
+            h.add(HttpHeader.ACCEPT,
+                    "text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,image/apng,*/*;q=0.8");
+            h.add(HttpHeader.ACCEPT_LANGUAGE, "sv-SE,sv;q=0.9,en-US;q=0.8,en;q=0.7");
+            h.add(HttpHeader.ACCEPT_ENCODING, "gzip, deflate, br, zstd");
+            h.add("Sec-Fetch-Dest", "document");
+            h.add("Sec-Fetch-Mode", "navigate");
+            h.add("Sec-Fetch-Site", "none");
+            h.add("Sec-Fetch-User", "?1");
+        });
+        loginPageRequest.timeout(REQUEST_TIMEOUT_MS, TimeUnit.MILLISECONDS);
+        ContentResponse loginPageResponse = send(loginPageRequest);
+        logger.debug("Login page response status: {}", loginPageResponse.getStatus());
+
+        // Step 2: Call /auth/login to get tokens, a trusted device is not asked for a verification code
+        addTrustCookie(store);
+        String url = AUTH_LOGIN;
+        ApiResponse loginResponse = postVerisureAPIResponse(url, "empty", GraphQLErrors.IGNORE);
+        int httpStatusCode = loginResponse.status();
+        if (httpStatusCode == HttpStatus.OK_200
+                && !getString(parseObject(loginResponse.body()), STEP_UP_TOKEN).isEmpty()) {
+            vsAccess = "";
+            vsRefresh = "";
+            requestMfaCode();
+            return false;
+        }
+        analyzeCookies();
+        String accessToken = vsAccess;
+        if (httpStatusCode != HttpStatus.OK_200 || accessToken == null || accessToken.isEmpty()) {
+            logger.debug("Failed to login, /auth/login HTTP status code: {}", httpStatusCode);
+            return false;
+        }
+        mfaState.codeAccepted();
+        return completeLogin(store);
     }
 
     private boolean completeLogin(HttpCookieStore store)

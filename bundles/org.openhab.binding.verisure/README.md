@@ -40,8 +40,16 @@ When the user has MFA activated, Verisure sends a verification code the first ti
 The binding is tested with codes sent by SMS.
 The bridge then goes `OFFLINE` with the status detail `AUTHORIZATION_PENDING` and a message telling where the code was sent.
 
-1. Enter the code in the bridge parameter `mfaCode` and save the configuration.
-1. The bridge logs in, registers openHAB as a trusted device and clears the parameter.
+1. Enter the code in the bridge parameter `mfaCode` and save the configuration, **or** complete verification without editing Thing configuration using one of the options below:
+   - **Web UI (`/verisure`):** Open `http://<openhab-host>:8080/verisure` in your browser, enter the verification code, and click **Verify Code**. You can also request a new code or reset the stored trust token from this page.
+   - **Karaf Console:** Run:
+     - `openhab:verisure status` — list Verisure bridges and their MFA / trust status
+     - `openhab:verisure mfa <bridgeUID> <code>` — submit the verification code and trust this device
+     - `openhab:verisure request-mfa <bridgeUID>` — request a new verification code
+     - `openhab:verisure reset <bridgeUID>` — clear the stored trust token and cookies and restart login
+1. The bridge logs in, registers openHAB as a trusted device and clears the parameter (when Main UI configuration was used).
+
+The `/verisure` web page and `openhab:verisure` console commands are especially useful for `.things`-file, GitOps, headless, or environment-variable configurations where editing `mfaCode` on disk or restarting openHAB is undesirable.
 
 No new code is needed as long as Verisure trusts the device.
 The trust token is stored by openHAB and gives access to the account without a verification code, in the same way as the password in the bridge configuration.

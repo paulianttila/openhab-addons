@@ -26,6 +26,7 @@ import org.openhab.core.thing.ThingTypeUID;
 public class VerisureBindingConstants {
 
     public static final String BINDING_ID = "verisure";
+    public static final String VERISURE_SERVLET_ALIAS = "/verisure";
 
     // List of all Thing Type UIDs
     public static final ThingTypeUID THING_TYPE_BRIDGE = new ThingTypeUID(BINDING_ID, "bridge");
