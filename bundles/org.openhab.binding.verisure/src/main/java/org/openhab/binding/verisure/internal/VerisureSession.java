@@ -35,6 +35,7 @@ import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 import java.util.function.BooleanSupplier;
+import java.util.function.Consumer;
 import java.util.regex.Pattern;
 
 import org.eclipse.jdt.annotation.NonNullByDefault;
@@ -100,6 +101,7 @@ public class VerisureSession {
     private final Logger logger = LoggerFactory.getLogger(VerisureSession.class);
     private final Gson gson = new Gson();
     private final Set<DeviceStatusListener<VerisureThingDTO>> deviceStatusListeners = ConcurrentHashMap.newKeySet();
+    private volatile @Nullable Consumer<VerisureThingDTO> discoveryListener;
     private final Map<BigDecimal, VerisureInstallation> verisureInstallations = new ConcurrentHashMap<>();
     private static final List<String> APISERVERLIST = Arrays.asList("https://mypages-api01.verisure.com",
             "https://mypages-api02.verisure.com");
@@ -265,6 +267,10 @@ public class VerisureSession {
             logger.debug("Failed to send command {}", e.getMessage());
         }
         return HttpStatus.BAD_REQUEST_400;
+    }
+
+    public void setDiscoveryListener(@Nullable Consumer<VerisureThingDTO> discoveryListener) {
+        this.discoveryListener = discoveryListener;
     }
 
     public boolean unregisterDeviceStatusListener(
@@ -1119,6 +1125,12 @@ public class VerisureSession {
         VerisureThingDTO oldObj = verisureThings.get(normalizedDeviceId);
         if (!thing.equals(oldObj)) {
             verisureThings.put(thing.getDeviceId(), thing);
+            if (oldObj == null) {
+                Consumer<VerisureThingDTO> listener = discoveryListener;
+                if (listener != null) {
+                    listener.accept(thing);
+                }
+            }
             notifyListeners(thing);
         } else {
             logger.trace("No need to notify listeners for thing: {}", thing);

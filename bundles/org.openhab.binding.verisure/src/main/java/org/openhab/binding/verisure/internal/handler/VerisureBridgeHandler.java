@@ -22,6 +22,7 @@ import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.ScheduledFuture;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.locks.ReentrantLock;
+import java.util.function.Consumer;
 
 import org.eclipse.jdt.annotation.NonNullByDefault;
 import org.eclipse.jdt.annotation.Nullable;
@@ -72,6 +73,7 @@ public class VerisureBridgeHandler extends BaseBridgeHandler {
     private @Nullable ScheduledFuture<?> immediateRefreshJob;
     private @Nullable Future<?> initializeJob;
     private @Nullable VerisureSession session;
+    private volatile @Nullable Consumer<VerisureThingDTO> discoveryListener;
 
     public VerisureBridgeHandler(Bridge bridge, HttpClient httpClient, Storage<String> storage) {
         super(bridge);
@@ -100,6 +102,14 @@ public class VerisureBridgeHandler extends BaseBridgeHandler {
         return session;
     }
 
+    public void setDiscoveryListener(@Nullable Consumer<VerisureThingDTO> discoveryListener) {
+        this.discoveryListener = discoveryListener;
+        VerisureSession currentSession = this.session;
+        if (currentSession != null) {
+            currentSession.setDiscoveryListener(discoveryListener);
+        }
+    }
+
     public @Nullable ThingUID getUID() {
         return getThing().getUID();
     }
@@ -119,6 +129,7 @@ public class VerisureBridgeHandler extends BaseBridgeHandler {
             authstring = "j_username=" + config.username;
             VerisureSession session = new VerisureSession(httpClient, mfaState, storage,
                     getThing().getUID().toString());
+            session.setDiscoveryListener(this.discoveryListener);
             this.session = session;
             updateStatus(ThingStatus.UNKNOWN);
             initializeJob = scheduler.submit(() -> {
@@ -151,6 +162,7 @@ public class VerisureBridgeHandler extends BaseBridgeHandler {
         stopImmediateRefresh();
         VerisureSession session = this.session;
         if (session != null) {
+            session.setDiscoveryListener(null);
             session.dispose();
         }
         this.session = null;
