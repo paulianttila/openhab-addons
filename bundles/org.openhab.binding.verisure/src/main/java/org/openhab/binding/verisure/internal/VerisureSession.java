@@ -253,15 +253,21 @@ public class VerisureSession {
 
     public int sendCommand(String url, String data, BigDecimal installationId) {
         logger.debug("Sending command with URL {}", url);
+        if (mfaState.isCodeRequested(userName)) {
+            logger.debug("Cannot send command while MFA verification code is pending");
+            return HttpStatus.UNAUTHORIZED_401;
+        }
         try {
-            int httpResultCode = setSessionCookieAuthLogin();
-            if (httpResultCode == HttpStatus.OK_200) {
+            if (logIn()) {
                 configureInstallationInstance(installationId);
                 return postVerisureAPI(url, data, GraphQLErrors.FAIL);
             } else {
-                return httpResultCode;
+                return HttpStatus.UNAUTHORIZED_401;
             }
         } catch (ExecutionException | InterruptedException | TimeoutException e) {
+            if (e instanceof InterruptedException) {
+                Thread.currentThread().interrupt();
+            }
             logger.debug("Failed to send command {}", e.getMessage());
         }
         return HttpStatus.BAD_REQUEST_400;
@@ -284,8 +290,12 @@ public class VerisureSession {
      * @return the response, or null if the request failed
      */
     public @Nullable JsonObject postGraphQL(String data, BigDecimal installationId) {
+        if (mfaState.isCodeRequested(userName)) {
+            logger.debug("Cannot send GraphQL operation while MFA verification code is pending");
+            return null;
+        }
         try {
-            if (setSessionCookieAuthLogin() != HttpStatus.OK_200) {
+            if (!logIn()) {
                 return null;
             }
             configureInstallationInstance(installationId);
@@ -296,6 +306,9 @@ public class VerisureSession {
             return root instanceof JsonObject object ? object : null;
         } catch (ExecutionException | InterruptedException | TimeoutException | JsonSyntaxException
                 | PostToAPIException e) {
+            if (e instanceof InterruptedException) {
+                Thread.currentThread().interrupt();
+            }
             logger.debug("Failed to send a POST to the API {}", e.getMessage());
             return null;
         }
@@ -445,26 +458,41 @@ public class VerisureSession {
         }
     }
 
-    private boolean areWeLoggedIn() throws ExecutionException, InterruptedException, TimeoutException {
+    private enum SessionState {
+        LOGGED_IN,
+        NOT_LOGGED_IN,
+        COMMUNICATION_ERROR
+    }
+
+    private SessionState checkLoggedInState() throws ExecutionException, InterruptedException, TimeoutException {
         logger.debug("Checking if session is valid");
 
         int statusCode = checkSessionStatus();
         if (statusCode == HttpStatus.OK_200) {
             logger.debug("Session is valid");
-            return true;
+            return SessionState.LOGGED_IN;
+        } else if (statusCode == HttpStatus.SERVICE_UNAVAILABLE_503 || statusCode == HttpStatus.GATEWAY_TIMEOUT_504) {
+            logger.debug("Session check failed due to communication error (status code: {})", statusCode);
+            return SessionState.COMMUNICATION_ERROR;
         } else if (statusCode == HttpStatus.UNAUTHORIZED_401 && !vsRefresh.isEmpty()) {
             logger.debug("Session expired, attempting token refresh");
             if (refreshTokens()) {
                 statusCode = checkSessionStatus();
-                return statusCode == HttpStatus.OK_200;
+                if (statusCode == HttpStatus.OK_200) {
+                    return SessionState.LOGGED_IN;
+                }
+                if (statusCode == HttpStatus.SERVICE_UNAVAILABLE_503 || statusCode == HttpStatus.GATEWAY_TIMEOUT_504) {
+                    return SessionState.COMMUNICATION_ERROR;
+                }
+                return SessionState.NOT_LOGGED_IN;
             } else {
                 logger.debug("Token refresh failed, will need to perform full login");
                 vsRefresh = "";
-                return false;
+                return SessionState.NOT_LOGGED_IN;
             }
         } else {
             logger.debug("Session invalid (status code: {}), need to login", statusCode);
-            return false;
+            return SessionState.NOT_LOGGED_IN;
         }
     }
 
@@ -480,7 +508,44 @@ public class VerisureSession {
                 }]
                 """
                 .formatted(userName);
-        return postVerisureAPI(url, queryQLAccountInstallations);
+        ApiResponse response = postVerisureAPIResponse(url, queryQLAccountInstallations, true, GraphQLErrors.IGNORE,
+                true);
+        if (response.status() == HttpStatus.OK_200) {
+            String error = getGraphQLError(response.body());
+            if (error != null) {
+                logger.debug("Session check returned GraphQL error: {}", error);
+                if (isUnauthorizedGraphQLError(response.body(), error)) {
+                    return HttpStatus.UNAUTHORIZED_401;
+                }
+                return HttpStatus.BAD_REQUEST_400;
+            }
+        }
+        return response.status();
+    }
+
+    private boolean isUnauthorizedGraphQLError(String body, String error) {
+        if (error.contains("401") || error.contains("Unauthorized") || error.contains("Invalid session cookie")
+                || error.contains("Request Failed")) {
+            return true;
+        }
+        try {
+            JsonElement root = JsonParser.parseString(body);
+            if (root.isJsonArray() && !root.getAsJsonArray().isEmpty()) {
+                root = root.getAsJsonArray().get(0);
+            }
+            if (root.isJsonObject() && root.getAsJsonObject().get("errors") instanceof JsonArray errors) {
+                for (int i = 0; i < errors.size(); i++) {
+                    if (errors.get(i) instanceof JsonObject errObj && errObj.get("data") instanceof JsonObject data
+                            && data.get("status") instanceof JsonPrimitive status && status.isNumber()
+                            && status.getAsInt() == HttpStatus.UNAUTHORIZED_401) {
+                        return true;
+                    }
+                }
+            }
+        } catch (JsonSyntaxException e) {
+            // Ignore
+        }
+        return false;
     }
 
     private boolean refreshTokens() {
@@ -672,29 +737,30 @@ public class VerisureSession {
     }
 
     private ApiResponse postVerisureAPIResponse(String urlString, String data, GraphQLErrors graphQLErrors) {
-        String url;
-        if (urlString.contains("https://mypages.verisure.com")) {
-            url = urlString;
-        } else {
-            url = apiServerInUse + urlString;
-        }
+        return postVerisureAPIResponse(urlString, data, false, graphQLErrors, true);
+    }
 
-        for (int cnt = 0; cnt < APISERVERLIST.size(); cnt++) {
+    private ApiResponse postVerisureAPIResponse(String urlString, String data, boolean isJSON,
+            GraphQLErrors graphQLErrors, boolean retryOnTimeout) {
+        boolean isMyPagesUrl = urlString.contains("https://mypages.verisure.com");
+        String url = isMyPagesUrl ? urlString : apiServerInUse + urlString;
+        int maxAttempts = isMyPagesUrl ? 1 : APISERVERLIST.size();
+        int lastStatus = HttpStatus.SERVICE_UNAVAILABLE_503;
+
+        for (int cnt = 0; cnt < maxAttempts; cnt++) {
             try {
-                ContentResponse response = postVerisureAPI(url, data, Boolean.FALSE);
-                logger.debug("HTTP Response ({})", response.getStatus());
+                ContentResponse response = postVerisureAPI(url, data, isJSON);
                 int httpStatus = response.getStatus();
+                logger.debug("HTTP Response ({})", httpStatus);
                 if (httpStatus == HttpStatus.OK_200) {
                     String content = response.getContentAsString();
                     if (content.contains("\"message\":\"Request Failed. Code 503 from")) {
-                        if (url.contains("https://mypages.verisure.com")) {
-                            // Not an API URL
+                        if (isMyPagesUrl) {
                             return new ApiResponse(HttpStatus.SERVICE_UNAVAILABLE_503);
-                        } else {
-                            // Maybe Verisure has switched API server in use
-                            setApiServerInUse(getNextApiServer());
-                            url = apiServerInUse + urlString;
                         }
+                        lastStatus = HttpStatus.SERVICE_UNAVAILABLE_503;
+                        setApiServerInUse(getNextApiServer());
+                        url = apiServerInUse + urlString;
                     } else {
                         // The answers to the login requests hold tokens
                         if (!urlString.contains("/auth/")) {
@@ -707,24 +773,60 @@ public class VerisureSession {
                         }
                         return new ApiResponse(httpStatus, content);
                     }
-                } else if (httpStatus == HttpStatus.BAD_REQUEST_400) {
+                } else if (httpStatus == HttpStatus.UNAUTHORIZED_401) {
+                    return new ApiResponse(HttpStatus.UNAUTHORIZED_401, response.getContentAsString());
+                } else if (httpStatus == HttpStatus.BAD_REQUEST_400 || httpStatus == HttpStatus.SERVICE_UNAVAILABLE_503
+                        || httpStatus == HttpStatus.BAD_GATEWAY_502 || httpStatus == HttpStatus.GATEWAY_TIMEOUT_504) {
+                    lastStatus = httpStatus;
                     String content = response.getContentAsString();
-                    logger.debug("HTTP 400 Response body: {}", content);
-                    setApiServerInUse(getNextApiServer());
-                    if (urlString.contains("https://mypages.verisure.com")) {
-                        url = urlString;
-                    } else {
+                    logger.debug("HTTP {} Response body: {}", httpStatus, content);
+                    if (!isMyPagesUrl) {
+                        setApiServerInUse(getNextApiServer());
                         url = apiServerInUse + urlString;
                     }
                 } else {
-                    logger.debug("Failed to send POST, Http status code: {}", response.getStatus());
+                    logger.debug("Failed to send POST, Http status code: {}", httpStatus);
+                    return new ApiResponse(httpStatus, response.getContentAsString());
                 }
-            } catch (ExecutionException | InterruptedException | TimeoutException e) {
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                logger.debug("Interrupted while sending POST to the API: {}", e.getMessage());
+                return new ApiResponse(HttpStatus.SERVICE_UNAVAILABLE_503);
+            } catch (TimeoutException e) {
+                logger.debug("Timed out sending POST to {}: {}", url, e.getMessage());
+                lastStatus = HttpStatus.GATEWAY_TIMEOUT_504;
+                if (!retryOnTimeout || isMyPagesUrl) {
+                    return new ApiResponse(HttpStatus.GATEWAY_TIMEOUT_504);
+                }
+                setApiServerInUse(getNextApiServer());
+                url = apiServerInUse + urlString;
+            } catch (ExecutionException e) {
+                if (e.getCause() instanceof HttpResponseException responseException) {
+                    int status = responseException.getResponse().getStatus();
+                    logger.debug("HTTP Response exception ({}) for {}", status, url);
+                    if (status == HttpStatus.UNAUTHORIZED_401) {
+                        return new ApiResponse(HttpStatus.UNAUTHORIZED_401);
+                    }
+                    lastStatus = status;
+                    if (!isMyPagesUrl && (status == HttpStatus.BAD_REQUEST_400
+                            || status == HttpStatus.SERVICE_UNAVAILABLE_503 || status == HttpStatus.BAD_GATEWAY_502
+                            || status == HttpStatus.GATEWAY_TIMEOUT_504)) {
+                        setApiServerInUse(getNextApiServer());
+                        url = apiServerInUse + urlString;
+                        continue;
+                    }
+                    return new ApiResponse(status);
+                }
                 logger.debug("Failed to send a POST to the API {}", e.getMessage());
-                return new ApiResponse(HttpStatus.UNAUTHORIZED_401);
+                lastStatus = HttpStatus.SERVICE_UNAVAILABLE_503;
+                if (disposed || e.getCause() instanceof CancellationException || isMyPagesUrl) {
+                    return new ApiResponse(HttpStatus.SERVICE_UNAVAILABLE_503);
+                }
+                setApiServerInUse(getNextApiServer());
+                url = apiServerInUse + urlString;
             }
         }
-        return new ApiResponse(HttpStatus.SERVICE_UNAVAILABLE_503);
+        return new ApiResponse(lastStatus);
     }
 
     /**
@@ -748,13 +850,6 @@ public class VerisureSession {
         } catch (JsonSyntaxException e) {
             return null;
         }
-    }
-
-    private int setSessionCookieAuthLogin() throws ExecutionException, InterruptedException, TimeoutException {
-        String url = AUTH_LOGIN;
-        int httpStatusCode = postVerisureAPI(url, "empty");
-        analyzeCookies();
-        return httpStatusCode;
     }
 
     private boolean getInstallations() {
@@ -841,59 +936,69 @@ public class VerisureSession {
             return false;
         }
         try {
-            if (!areWeLoggedIn()) {
-                if (mfaState.isCodeRequested(userName)) {
-                    // A new login would invalidate the requested code
-                    return validateMfaCode() && completeLogin(cookies());
-                }
-                vid = "";
-                vsAccess = "";
-                logger.debug("Attempting to log in to {}, remove all cookies to ensure a fresh session", BASE_URL);
-                URI authUri = new URI(BASE_URL);
-                HttpCookieStore store = cookies();
-                store.match(authUri).forEach(cookie -> {
-                    store.remove(authUri, cookie);
-                });
-
-                // Step 1: GET the login page first to acquire WAF/Imperva cookies
-                logger.debug("Fetching login page to acquire WAF cookies");
-                Request loginPageRequest = httpClient.newRequest(LOGIN).method(HttpMethod.GET).headers(h -> {
-                    h.add(HttpHeader.ACCEPT,
-                            "text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,image/apng,*/*;q=0.8");
-                    h.add(HttpHeader.ACCEPT_LANGUAGE, "sv-SE,sv;q=0.9,en-US;q=0.8,en;q=0.7");
-                    h.add(HttpHeader.ACCEPT_ENCODING, "gzip, deflate, br, zstd");
-                    h.add("Sec-Fetch-Dest", "document");
-                    h.add("Sec-Fetch-Mode", "navigate");
-                    h.add("Sec-Fetch-Site", "none");
-                    h.add("Sec-Fetch-User", "?1");
-                });
-                loginPageRequest.timeout(REQUEST_TIMEOUT_MS, TimeUnit.MILLISECONDS);
-                ContentResponse loginPageResponse = send(loginPageRequest);
-                logger.debug("Login page response status: {}", loginPageResponse.getStatus());
-
-                // Step 2: Call /auth/login to get tokens, a trusted device is not asked for a verification code
-                addTrustCookie(store);
-                String url = AUTH_LOGIN;
-                ApiResponse loginResponse = postVerisureAPIResponse(url, "empty", GraphQLErrors.IGNORE);
-                int httpStatusCode = loginResponse.status();
-                if (httpStatusCode == HttpStatus.OK_200
-                        && !getString(parseObject(loginResponse.body()), STEP_UP_TOKEN).isEmpty()) {
-                    requestMfaCode();
-                    return false;
-                }
-                analyzeCookies();
-                String accessToken = vsAccess;
-                if (httpStatusCode != HttpStatus.OK_200 || accessToken == null || accessToken.isEmpty()) {
-                    logger.debug("Failed to login, /auth/login HTTP status code: {}", httpStatusCode);
-                    return false;
-                }
-                mfaState.codeAccepted();
-                return completeLogin(store);
-            } else {
+            if (mfaState.isCodeRequested(userName)) {
+                // Check for a pending verification code before checking session validity or refreshing tokens,
+                // so refreshTokens() cannot replace the cookie store and drop the vs-stepup cookie.
+                return validateMfaCode() && completeLogin(cookies());
+            }
+            SessionState sessionState = checkLoggedInState();
+            if (sessionState == SessionState.LOGGED_IN) {
                 return true;
             }
+            if (sessionState == SessionState.COMMUNICATION_ERROR) {
+                return false;
+            }
+            vid = "";
+            vsAccess = "";
+            vsRefresh = "";
+            logger.debug("Attempting to log in to {}, remove all cookies to ensure a fresh session", BASE_URL);
+            URI authUri = new URI(BASE_URL);
+            HttpCookieStore store = cookies();
+            store.match(authUri).forEach(cookie -> {
+                store.remove(authUri, cookie);
+            });
+
+            // Step 1: GET the login page first to acquire WAF/Imperva cookies
+            logger.debug("Fetching login page to acquire WAF cookies");
+            Request loginPageRequest = httpClient.newRequest(LOGIN).method(HttpMethod.GET).headers(h -> {
+                h.add(HttpHeader.ACCEPT,
+                        "text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,image/apng,*/*;q=0.8");
+                h.add(HttpHeader.ACCEPT_LANGUAGE, "sv-SE,sv;q=0.9,en-US;q=0.8,en;q=0.7");
+                h.add(HttpHeader.ACCEPT_ENCODING, "gzip, deflate, br, zstd");
+                h.add("Sec-Fetch-Dest", "document");
+                h.add("Sec-Fetch-Mode", "navigate");
+                h.add("Sec-Fetch-Site", "none");
+                h.add("Sec-Fetch-User", "?1");
+            });
+            loginPageRequest.timeout(REQUEST_TIMEOUT_MS, TimeUnit.MILLISECONDS);
+            ContentResponse loginPageResponse = send(loginPageRequest);
+            logger.debug("Login page response status: {}", loginPageResponse.getStatus());
+
+            // Step 2: Call /auth/login to get tokens, a trusted device is not asked for a verification code
+            addTrustCookie(store);
+            String url = AUTH_LOGIN;
+            ApiResponse loginResponse = postVerisureAPIResponse(url, "empty", GraphQLErrors.IGNORE);
+            int httpStatusCode = loginResponse.status();
+            if (httpStatusCode == HttpStatus.OK_200
+                    && !getString(parseObject(loginResponse.body()), STEP_UP_TOKEN).isEmpty()) {
+                vsAccess = "";
+                vsRefresh = "";
+                requestMfaCode();
+                return false;
+            }
+            analyzeCookies();
+            String accessToken = vsAccess;
+            if (httpStatusCode != HttpStatus.OK_200 || accessToken == null || accessToken.isEmpty()) {
+                logger.debug("Failed to login, /auth/login HTTP status code: {}", httpStatusCode);
+                return false;
+            }
+            mfaState.codeAccepted();
+            return completeLogin(store);
         } catch (ExecutionException | InterruptedException | TimeoutException | URISyntaxException
                 | HttpResponseException e) {
+            if (e instanceof InterruptedException) {
+                Thread.currentThread().interrupt();
+            }
             if (disposed) {
                 logger.debug("The login is ended as the session is disposed");
             } else {
@@ -942,14 +1047,20 @@ public class VerisureSession {
         return true;
     }
 
-    private void requestMfaCode() throws ExecutionException, InterruptedException, TimeoutException {
-        ContentResponse response = postVerisureAPI(apiServerInUse + AUTH_MFA, "empty", false);
-        if (response.getStatus() != HttpStatus.OK_200) {
-            logger.warn("Failed to request a verification code, HTTP status code: {}", response.getStatus());
+    private void requestMfaCode() {
+        ApiResponse response = postVerisureAPIResponse(AUTH_MFA, "empty", false, GraphQLErrors.IGNORE, false);
+        if (response.status() == HttpStatus.GATEWAY_TIMEOUT_504) {
+            logger.warn(
+                    "Requesting a verification code timed out; assuming it may have been sent to avoid repeated messages");
+            mfaState.codeRequested(userName, mfaCode, "your phone or e-mail");
+            return;
+        }
+        if (response.status() != HttpStatus.OK_200) {
+            logger.warn("Failed to request a verification code, HTTP status code: {}", response.status());
             mfaState.requestFailed();
             return;
         }
-        String destination = getMfaDestination(parseObject(response.getContentAsString()));
+        String destination = getMfaDestination(parseObject(response.body()));
         if (destination.isEmpty()) {
             logger.warn("Failed to request a verification code, unexpected response from Verisure");
             mfaState.requestFailed();
@@ -969,7 +1080,7 @@ public class VerisureSession {
         return getString(response, "type");
     }
 
-    private boolean validateMfaCode() throws ExecutionException, InterruptedException, TimeoutException {
+    private boolean validateMfaCode() {
         String code = mfaCode;
         if (code == null || !mfaState.isNewCode(code)) {
             logger.debug("Waiting for a verification code in the bridge configuration");
@@ -981,20 +1092,9 @@ public class VerisureSession {
         // Only a new token proves that the code was accepted
         List<String> previousAccessTokens = cookies().all().stream()
                 .filter(cookie -> VS_ACCESS.equals(cookie.getName())).map(HttpCookie::getValue).toList();
-        ContentResponse response;
-        try {
-            response = postVerisureAPI(apiServerInUse + AUTH_MFA_VALIDATE, data.toString(), true);
-        } catch (ExecutionException e) {
-            // Jetty fails the 401 response of a wrong code, since it has no WWW-Authenticate header
-            if (e.getCause() instanceof HttpResponseException responseException
-                    && responseException.getResponse().getStatus() == HttpStatus.UNAUTHORIZED_401) {
-                logger.warn("Verisure rejected the verification code, a new code will be requested");
-                mfaState.codeRejected(code);
-                return false;
-            }
-            throw e;
-        }
-        int status = response.getStatus();
+        ApiResponse response = postVerisureAPIResponse(AUTH_MFA_VALIDATE, data.toString(), true, GraphQLErrors.IGNORE,
+                true);
+        int status = response.status();
         if (status != HttpStatus.OK_200) {
             if (status == HttpStatus.UNAUTHORIZED_401) {
                 logger.warn("Verisure rejected the verification code, a new code will be requested");
@@ -1005,7 +1105,7 @@ public class VerisureSession {
             return false;
         }
         analyzeCookies();
-        JsonObject tokens = parseObject(response.getContentAsString());
+        JsonObject tokens = parseObject(response.body());
         String accessToken = getString(tokens, "accessToken");
         if (!accessToken.isEmpty()) {
             vsAccess = accessToken;
@@ -1021,19 +1121,13 @@ public class VerisureSession {
             return false;
         }
         mfaState.codeAccepted();
-        try {
-            trustDevice();
-        } catch (ExecutionException | TimeoutException e) {
-            // The login itself has succeeded
-            logger.warn("Failed to trust this device, a verification code is required at the next login: {}",
-                    e.getMessage());
-        }
+        trustDevice();
         return true;
     }
 
-    private void trustDevice() throws ExecutionException, InterruptedException, TimeoutException {
-        ContentResponse response = postVerisureAPI(apiServerInUse + AUTH_TRUST, "empty", true);
-        JsonObject trustToken = response.getStatus() == HttpStatus.OK_200 ? parseObject(response.getContentAsString())
+    private void trustDevice() {
+        ApiResponse response = postVerisureAPIResponse(AUTH_TRUST, "empty", true, GraphQLErrors.IGNORE, true);
+        JsonObject trustToken = response.status() == HttpStatus.OK_200 ? parseObject(response.body())
                 : new JsonObject();
         if (getString(trustToken, TRUST_TOKEN_NAME).isEmpty() || getString(trustToken, TRUST_TOKEN_VALUE).isEmpty()) {
             logger.warn("Failed to trust this device, a verification code is required at the next login");
